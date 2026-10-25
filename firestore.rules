@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// HoneyCake: Firestore hanya diakses oleh backend Laravel (service account).
+// Semua akses langsung dari klien (browser / SDK klien) ditolak.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

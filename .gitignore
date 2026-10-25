@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dev-dist/
+.env
+.env.*
+!.env.example
+*.log
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.DS_Store
+
+# Kredensial Firebase service account — jangan pernah di-commit
+*service-account*.json
+*-firebase-adminsdk-*.json

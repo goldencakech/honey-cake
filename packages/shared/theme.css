@@ -1,0 +1,118 @@
+/*
+ * HoneyCake — Warm & Earthy Minimalist
+ * Kayu, beige, krem, dan hijau zaitun. Dipakai oleh kedua aplikasi
+ * setelah `@import "tailwindcss";`.
+ */
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+
+  /* Latar & permukaan */
+  --color-cream: #faf6ef;
+  --color-cream-deep: #f3ece0;
+  --color-beige: #e8dcc8;
+  --color-sand: #d9c7a7;
+  --color-paper: #fffdf9;
+
+  /* Kayu (warna utama) */
+  --color-wood-light: #8b6b52;
+  --color-wood: #6b4f3a;
+  --color-wood-dark: #4a3426;
+  --color-wood-deep: #35251b;
+
+  /* Zaitun (aksen) */
+  --color-olive-soft: #e6e8d4;
+  --color-olive-light: #a3a86b;
+  --color-olive: #6b7445;
+  --color-olive-dark: #545b35;
+
+  /* Pendukung */
+  --color-honey-soft: #f5e6c8;
+  --color-honey: #c99a4b;
+  --color-terracotta-soft: #f3ded5;
+  --color-terracotta: #b5654a;
+
+  /* Teks */
+  --color-ink: #2e2620;
+  --color-ink-soft: #6e6157;
+  --color-ink-faint: #9c8f84;
+
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
+
+  --shadow-soft: 0 1px 2px rgb(74 52 38 / 0.04), 0 4px 16px -6px rgb(74 52 38 / 0.1);
+  --shadow-lift: 0 2px 4px rgb(74 52 38 / 0.05), 0 12px 32px -12px rgb(74 52 38 / 0.22);
+
+  --animate-fade-in: fade-in 0.2s ease-out;
+  --animate-slide-up: slide-up 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-slide-in: slide-in 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slide-up {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes slide-in {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(0); }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--color-cream);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    font-optical-sizing: auto;
+    letter-spacing: -0.01em;
+    color: var(--color-wood-deep);
+  }
+
+  ::selection {
+    background-color: var(--color-honey-soft);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-olive);
+    outline-offset: 2px;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+  }
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Tekstur serat kayu halus untuk panel dekoratif */
+@utility wood-grain {
+  background-color: var(--color-wood-dark);
+  background-image:
+    repeating-linear-gradient(
+      100deg,
+      rgb(255 255 255 / 0.025) 0px,
+      rgb(255 255 255 / 0.025) 2px,
+      transparent 2px,
+      transparent 9px
+    ),
+    radial-gradient(ellipse at 20% 0%, rgb(201 154 75 / 0.18), transparent 60%);
+}

@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@import "@honeycake/shared/theme.css";
+
+@source "../../../packages/shared/src";
+
+@layer base {
+  body {
+    min-height: 100dvh;
+  }
+}

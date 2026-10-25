@@ -1,0 +1,23 @@
+{
+  "name": "honeycake",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "emulator": "bash scripts/with-java.sh firebase emulators:start --only firestore --project demo-honeycake",
+    "api": "cd server && php artisan serve --port=8000",
+    "dev:customer": "npm run dev -w apps/customer",
+    "dev:admin": "npm run dev -w apps/admin",
+    "dev": "concurrently -n emu,api,customer,admin -c yellow,green,magenta,cyan \"npm:emulator\" \"npm:api\" \"npm:dev:customer\" \"npm:dev:admin\"",
+    "seed": "cd server && php artisan honeycake:seed --fresh",
+    "test": "npm test -w apps/customer -w apps/admin",
+    "test:api": "bash scripts/with-java.sh firebase emulators:exec --only firestore --project demo-honeycake \"cd server && php artisan test\"",
+    "build": "npm run build -w apps/customer -w apps/admin"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "firebase-tools": "^15.34.1"
+  }
+}
