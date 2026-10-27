@@ -4,7 +4,24 @@ namespace App\Http\Controllers;
 
 use App\Support\AuthContext;
 use Illuminate\Http\Request;
+use OpenApi\Attributes as OA;
 
+#[OA\Info(
+    version: '1.0.0',
+    title: 'HoneyCake REST API',
+    description: 'Dokumentasi REST API HoneyCake PWEB'
+)]
+#[OA\Server(
+    url: 'http://localhost:8000/api',
+    description: 'Local Development Server'
+)]
+#[OA\SecurityScheme(
+    securityScheme: 'bearerAuth',
+    type: 'http',
+    scheme: 'bearer',
+    bearerFormat: 'JWT',
+    description: 'Gunakan token JWT untuk otorisasi (format: Bearer <token>)'
+)]
 abstract class Controller
 {
     protected function auth(Request $request): AuthContext
