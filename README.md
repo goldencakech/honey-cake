@@ -42,6 +42,12 @@ php -r "echo bin2hex(random_bytes(32));"
 Jalankan emulator, API, dan kedua aplikasi sekaligus:
 
 ```bash
+npm run dev:emulator
+```
+
+Kalau `server/.env` sudah diarahkan ke Firestore asli (`FIRESTORE_EMULATOR_HOST` kosong dan `FIREBASE_CREDENTIALS` terisi), jalankan tanpa emulator:
+
+```bash
 npm run dev
 ```
 
