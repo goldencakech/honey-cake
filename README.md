@@ -127,5 +127,8 @@ Vitest + React Testing Library: store keranjang, kartu menu, dan form login.
 - **Gambar menu**: field `imageUrl` (mis. URL Cloudinary). Tanpa gambar, ditampilkan ilustrasi ikon bernuansa earthy.
 - **UI staff** memakai komponen Tailwind sendiri (bukan Ant Design) agar gaya earthy konsisten di kedua aplikasi.
 - Endpoint tambahan di luar tabel 3.3: `GET /sessions/{id}`, `POST /sessions/{id}/rotate-token`,
-  `POST /sessions/{id}/force-close` (FR-014), `PATCH /orders/{id}/approve` (persetujuan pesanan pertama).
+  `POST /sessions/{id}/force-close` (FR-014), `PATCH /orders/{id}/approve` (persetujuan pesanan pertama),
+  `POST /sessions/{id}/payment` (kasir membuat atau mengambil ulang link Midtrans).
+- QR baru juga bisa dibuat saat sesi BILL_REQUESTED, sehingga pelanggan yang kehilangan tab dapat masuk lagi dan
+  melanjutkan pembayaran. Layar kasir menampilkan link Midtrans yang masih menunggu pembayaran.
 - Pembayaran E-Wallet/M-Banking memakai Midtrans Snap; `CASH` tetap dibayar langsung di kasir.

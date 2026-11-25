@@ -66,6 +66,7 @@ Route::prefix('v1')->group(function () {
         Route::post('sessions/{id}/rotate-token', [SessionController::class, 'rotateToken'])->middleware('role:waiter');
         Route::post('sessions/{id}/reopen', [SessionController::class, 'reopen'])->middleware('role:cashier');
         Route::post('sessions/{id}/close', [SessionController::class, 'close'])->middleware('role:cashier');
+        Route::post('sessions/{id}/payment', [PaymentController::class, 'startForSession'])->middleware('role:cashier');
         Route::post('sessions/{id}/force-close', [SessionController::class, 'forceClose'])->middleware('role:admin');
 
         // Menu & kategori

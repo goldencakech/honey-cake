@@ -95,6 +95,32 @@ class PaymentService
         return $this->publicAttempt($updated);
     }
 
+    /**
+     * Ringkasan pembayaran online yang sedang berjalan untuk layar staff.
+     * Link Midtrans hanya disertakan selama pembayaran masih PENDING.
+     */
+    public function onlinePaymentSummary(array $session): ?array
+    {
+        $paymentId = $session['onlinePaymentId'] ?? null;
+        if (! $paymentId) {
+            return null;
+        }
+
+        $payment = $this->payments->find($paymentId);
+        if (! $payment) {
+            return null;
+        }
+
+        $status = $payment['status'] ?? null;
+
+        return [
+            'status' => $status,
+            'totalAmount' => (int) $payment['totalAmount'],
+            'providerOrderId' => $payment['providerOrderId'] ?? null,
+            'redirectUrl' => $status === 'PENDING' ? ($payment['redirectUrl'] ?? null) : null,
+        ];
+    }
+
     public function handleNotification(array $notification): void
     {
         if (! $this->midtrans->hasValidSignature($notification)) {

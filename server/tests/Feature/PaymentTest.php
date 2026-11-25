@@ -115,6 +115,50 @@ class PaymentTest extends FeatureTestCase
         $this->assertSame(1, $stats['paidSessions']);
     }
 
+    public function test_cashier_can_create_and_recover_midtrans_link(): void
+    {
+        config()->set('services.midtrans.server_key', 'sandbox-server-key');
+        Http::fake(['*snap/v1/transactions' => Http::response([
+            'token' => 'snap-token',
+            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/recover-token',
+        ], 201)]);
+
+        $cake = $this->menu();
+        $session = $this->openSession();
+        $cashier = $this->staff('cashier')['token'];
+        $waiter = $this->staff('waiter')['token'];
+        $this->as($session['customerToken'])->postJson('/api/v1/orders', [
+            'items' => [['menuId' => $cake['id'], 'quantity' => 1]],
+        ])->assertCreated();
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/bill-request', ['paymentMethod' => 'E_WALLET'])->assertOk();
+
+        // Pelanggan belum membuka checkout: kasir belum melihat link
+        $this->as($cashier)->getJson('/api/v1/sessions?status=BILL_REQUESTED&withOrders=1')
+            ->assertOk()->assertJsonPath('data.0.onlinePayment', null);
+
+        // Hanya kasir/admin yang boleh membuat link untuk sesi
+        $this->assertError($this->as($waiter)->postJson("/api/v1/sessions/{$session['sessionId']}/payment"), 403, 'FORBIDDEN');
+
+        $this->as($cashier)->postJson("/api/v1/sessions/{$session['sessionId']}/payment")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'PENDING')
+            ->assertJsonPath('data.redirectUrl', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/recover-token');
+
+        $this->as($cashier)->getJson('/api/v1/sessions?status=BILL_REQUESTED&withOrders=1')
+            ->assertOk()
+            ->assertJsonPath('data.0.onlinePayment.status', 'PENDING')
+            ->assertJsonPath('data.0.onlinePayment.totalAmount', 35000)
+            ->assertJsonPath('data.0.onlinePayment.redirectUrl', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/recover-token');
+
+        // Pelanggan yang menekan bayar lagi memakai transaksi yang sama, bukan membuat baru
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/payment', [])->assertOk()
+            ->assertJsonPath('data.redirectUrl', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/recover-token');
+        $this->assertCount(1, Http::recorded(fn ($request) => str_contains($request->url(), 'snap/v1/transactions')));
+
+        $repository = $this->app->make(PaymentRepository::class);
+        $this->assertCount(1, $repository->get($repository->query()->where('sessionId', '==', $session['sessionId'])));
+    }
+
     public function test_invalid_midtrans_signature_does_not_settle_payment(): void
     {
         config()->set('services.midtrans.server_key', 'sandbox-server-key');
