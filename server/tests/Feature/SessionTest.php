@@ -78,6 +78,42 @@ class SessionTest extends FeatureTestCase
         $this->assertError($this->as($session['customerToken'])->getJson('/api/v1/sessions/current'), 410, 'SESSION_EXPIRED');
     }
 
+    public function test_rotate_token_during_bill_request_lets_customer_return_without_ordering(): void
+    {
+        $menu = $this->menu();
+        $session = $this->openSession();
+        $waiter = $this->staff('waiter')['token'];
+        $items = ['items' => [['menuId' => $menu['id'], 'quantity' => 1]]];
+
+        $this->as($session['customerToken'])->postJson('/api/v1/orders', $items)->assertCreated();
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/bill-request', ['paymentMethod' => 'CASH'])->assertOk();
+
+        $rotated = $this->as($waiter)->postJson("/api/v1/sessions/{$session['sessionId']}/rotate-token")
+            ->assertOk()
+            ->assertJsonPath('data.session.status', 'BILL_REQUESTED');
+        $newToken = $rotated->json('data.token');
+        $this->assertNotSame($session['qrToken'], $newToken);
+
+        // QR lama tidak berlaku, QR baru membawa pelanggan kembali ke sesi yang sama
+        $this->assertError($this->flushHeaders()->postJson('/api/v1/sessions/enter', ['token' => $session['qrToken']]), 401, 'INVALID_TOKEN');
+        $entered = $this->flushHeaders()->postJson('/api/v1/sessions/enter', ['token' => $newToken])
+            ->assertOk()
+            ->assertJsonPath('data.session.id', $session['sessionId'])
+            ->assertJsonPath('data.session.status', 'BILL_REQUESTED');
+
+        // Pemesanan tetap terkunci setelah masuk lagi
+        $this->assertError($this->as($entered->json('data.accessToken'))->postJson('/api/v1/orders', $items), 403, 'SESSION_LOCKED');
+    }
+
+    public function test_rotate_token_rejected_after_session_closed(): void
+    {
+        $session = $this->openSession();
+        $admin = $this->staff('admin')['token'];
+        $this->as($admin)->postJson("/api/v1/sessions/{$session['sessionId']}/force-close")->assertOk();
+
+        $this->assertError($this->as($admin)->postJson("/api/v1/sessions/{$session['sessionId']}/rotate-token"), 409, 'INVALID_TRANSITION');
+    }
+
     public function test_bill_request_requires_an_order_and_valid_method(): void
     {
         $session = $this->openSession();

@@ -9,6 +9,7 @@ use App\Http\Requests\EnterSessionRequest;
 use App\Http\Requests\ExtendSessionRequest;
 use App\Repositories\OrderRepository;
 use App\Repositories\SessionRepository;
+use App\Services\PaymentService;
 use App\Services\TableSessionService;
 use App\Support\ApiResponse;
 use App\Support\Presenter;
@@ -22,6 +23,7 @@ class SessionController extends Controller
         private readonly SessionRepository $sessions,
         private readonly OrderRepository $orders,
         private readonly TableSessionService $tableSessions,
+        private readonly PaymentService $payments,
     ) {}
 
     /** Daftar sesi (filter status). withOrders=1 menyertakan pesanan & total (layar Kasir). */
@@ -122,6 +124,7 @@ class SessionController extends Controller
                 $orders,
                 fn ($o) => ! in_array($o['orderStatus'], [Status::ORDER_DELIVERED, Status::ORDER_CANCELLED], true),
             )),
+            'onlinePayment' => $this->payments->onlinePaymentSummary($session),
         ];
     }
 

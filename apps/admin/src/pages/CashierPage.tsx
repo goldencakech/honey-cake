@@ -1,6 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Banknote, CheckCircle2, Clock, Landmark, ReceiptText, RotateCcw, Smartphone } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  AlertTriangle,
+  Banknote,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  Landmark,
+  Link2,
+  ReceiptText,
+  RotateCcw,
+  Smartphone,
+} from 'lucide-react';
 import {
   PAYMENT_METHOD_LABEL,
   POLL_INTERVAL,
@@ -175,10 +189,7 @@ export function CashierPage() {
                       </Button>
                     </>
                   ) : (
-                    <div className="flex items-start gap-3 rounded-xl bg-honey-soft p-4 text-sm text-wood-dark">
-                      <Clock className="mt-0.5 size-4 shrink-0" />
-                      Pembayaran {selected.paymentMethod && PAYMENT_METHOD_LABEL[selected.paymentMethod]} ditangani Midtrans. Sesi akan tertutup otomatis setelah notifikasi pembayaran terverifikasi.
-                    </div>
+                    <OnlinePaymentPanel session={selected} />
                   )}
                 </div>
               </div>
@@ -207,5 +218,94 @@ export function CashierPage() {
         onConfirm={() => reopen.mutate()}
       />
     </>
+  );
+}
+
+/**
+ * Pembayaran Midtrans untuk sesi BILL_REQUESTED. Kasir bisa menunjukkan QR link pembayaran
+ * atau menyalinnya bila pelanggan menutup tab atau kehilangan link checkout.
+ */
+function OnlinePaymentPanel({ session }: { session: SessionWithBill }) {
+  const queryClient = useQueryClient();
+  const [copied, setCopied] = useState(false);
+  const payment = session.onlinePayment;
+  const link = payment?.status === 'PENDING' ? payment.redirectUrl : null;
+
+  const create = useMutation({
+    mutationFn: () => api.post<{ status: string; redirectUrl: string | null }>(`/sessions/${session.id}/payment`, {}),
+    onSuccess: () => {
+      toast.success(`Link pembayaran meja ${session.tableNumber} siap`);
+      queryClient.invalidateQueries({ queryKey: ['sessions', 'bills'] });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  const copy = async () => {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error('Gagal menyalin. Salin link secara manual.');
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start gap-3 rounded-xl bg-honey-soft p-4 text-sm text-wood-dark">
+        <Clock className="mt-0.5 size-4 shrink-0" />
+        Pembayaran {session.paymentMethod && PAYMENT_METHOD_LABEL[session.paymentMethod]} ditangani Midtrans. Sesi akan tertutup otomatis setelah notifikasi pembayaran terverifikasi.
+      </div>
+
+      {link ? (
+        <div className="space-y-3 rounded-xl border border-beige p-4">
+          <p className="text-sm font-semibold text-wood-dark">Link pembayaran pelanggan</p>
+          <p className="text-xs text-ink-soft">
+            Bila pelanggan kehilangan halaman pembayaran, minta pelanggan memindai QR ini atau kirim link-nya.
+          </p>
+          <div className="flex justify-center rounded-xl border border-sand bg-white p-3">
+            <QRCodeSVG value={link} size={176} fgColor="#35251b" level="M" marginSize={1} />
+          </div>
+          <div className="flex items-center gap-2 rounded-xl bg-cream-deep p-1.5 pl-3">
+            <code className="min-w-0 flex-1 truncate text-xs text-ink-soft">{link}</code>
+            <Button size="sm" variant="secondary" onClick={copy} icon={copied ? <Check className="size-4" /> : <Copy className="size-4" />}>
+              {copied ? 'Tersalin' : 'Salin'}
+            </Button>
+          </div>
+          <a
+            href={link}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-olive hover:underline"
+          >
+            <ExternalLink className="size-4" /> Buka checkout Midtrans
+          </a>
+          {payment?.providerOrderId && (
+            <p className="text-xs text-ink-faint">
+              Order ID Midtrans: <span className="font-mono">{payment.providerOrderId}</span>
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3 rounded-xl border border-beige p-4">
+          <p className="text-sm text-ink-soft">
+            {payment?.status === 'CREATING'
+              ? 'Link pembayaran sedang disiapkan. Tunggu beberapa detik.'
+              : 'Pelanggan belum membuka checkout Midtrans. Buat link bila pelanggan tidak bisa membukanya sendiri.'}
+          </p>
+          <Button
+            variant="secondary"
+            block
+            icon={<Link2 className="size-4" />}
+            loading={create.isPending}
+            disabled={payment?.status === 'CREATING'}
+            onClick={() => create.mutate()}
+          >
+            Buat link pembayaran
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

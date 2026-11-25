@@ -100,12 +100,23 @@ export interface TableSession {
   billRequestedAt: string | null;
   createdAt: string;
   closedAt: string | null;
+  onlinePaymentId?: string | null;
+}
+
+/** Pembayaran Midtrans yang sedang berjalan untuk satu sesi (layar staff). */
+export interface OnlinePaymentSummary {
+  status: 'CREATING' | 'PENDING' | 'FAILED' | 'PAID';
+  totalAmount: number;
+  providerOrderId: string | null;
+  /** Hanya terisi selama status PENDING. */
+  redirectUrl: string | null;
 }
 
 export interface SessionWithBill extends TableSession {
   orders: Order[];
   total: number;
   undeliveredCount: number;
+  onlinePayment: OnlinePaymentSummary | null;
 }
 
 export interface CafeTable {

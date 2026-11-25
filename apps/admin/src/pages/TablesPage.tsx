@@ -385,7 +385,7 @@ function SessionDrawer({
             variant="secondary"
             icon={<RefreshCw className="size-4" />}
             loading={rotate.isPending}
-            disabled={session?.status !== 'ACTIVE'}
+            disabled={session?.status !== 'ACTIVE' && session?.status !== 'BILL_REQUESTED'}
             onClick={() => rotate.mutate()}
           >
             QR baru

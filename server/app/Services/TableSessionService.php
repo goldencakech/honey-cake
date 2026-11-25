@@ -91,11 +91,15 @@ class TableSessionService
         return ['session' => $session, 'token' => $token, 'qrUrl' => $this->qrUrl($token)];
     }
 
-    /** Membuat token QR baru untuk sesi berjalan (token lama tidak berlaku). */
+    /**
+     * Membuat token QR baru untuk sesi berjalan (token lama tidak berlaku).
+     * Juga diizinkan saat BILL_REQUESTED agar pelanggan yang kehilangan tab bisa masuk lagi
+     * dan melanjutkan pembayaran; pemesanan tetap terkunci oleh OrderService.
+     */
     public function rotateToken(string $sessionId): array
     {
         $session = $this->sessions->findOrFail($sessionId, message: 'Sesi tidak ditemukan.');
-        $this->assertStatus($session, [Status::SESSION_ACTIVE], 'ACTIVE');
+        $this->assertStatus($session, [Status::SESSION_ACTIVE, Status::SESSION_BILL_REQUESTED], 'QR baru');
 
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $this->sessions->update($sessionId, ['tokenHash' => self::hashToken($token)]);
