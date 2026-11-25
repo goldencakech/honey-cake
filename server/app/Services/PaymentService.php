@@ -136,8 +136,52 @@ class PaymentService
             throw new ApiException(422, 'PAYMENT_AMOUNT_MISMATCH', 'Jumlah notifikasi pembayaran tidak sesuai.');
         }
 
+        $this->applyProviderStatus($payment, $notification);
+    }
+
+    public function refreshOnlinePayment(string $sessionId): array
+    {
+        $session = $this->sessions->findOrFail($sessionId, message: 'Sesi tidak ditemukan.');
+        $paymentId = $session['onlinePaymentId'] ?? null;
+        if (! $paymentId || $session['status'] !== Status::SESSION_BILL_REQUESTED) {
+            throw new ApiException(409, 'PAYMENT_NOT_PENDING', 'Tidak ada pembayaran online yang sedang menunggu.');
+        }
+
+        $payment = $this->payments->findOrFail($paymentId);
+        if (($payment['status'] ?? null) === 'PAID') {
+            return ['status' => 'PAID'];
+        }
+        if (! in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)) {
+            return ['status' => $payment['status'] ?? 'UNKNOWN'];
+        }
+
+        $status = $this->midtrans->transactionStatus($payment['providerOrderId']);
+        if (
+            ($status['order_id'] ?? null) !== $payment['providerOrderId']
+            || ! is_numeric($status['gross_amount'] ?? null)
+            || (float) $status['gross_amount'] !== (float) $payment['totalAmount']
+        ) {
+            throw new ApiException(502, 'PAYMENT_STATUS_MISMATCH', 'Data status pembayaran tidak sesuai dengan tagihan.');
+        }
+
+        $this->applyProviderStatus($payment, $status);
+
+        $transactionStatus = $status['transaction_status'] ?? '';
+        if ($transactionStatus === 'settlement' || ($transactionStatus === 'capture' && ($status['fraud_status'] ?? null) === 'accept')) {
+            return ['status' => 'PAID'];
+        }
+        if (in_array($transactionStatus, ['deny', 'cancel', 'expire', 'failure'], true)) {
+            return ['status' => 'FAILED'];
+        }
+
+        return ['status' => 'PENDING'];
+    }
+
+    private function applyProviderStatus(array $payment, array $notification): void
+    {
         $status = $notification['transaction_status'] ?? '';
         $fraudStatus = $notification['fraud_status'] ?? null;
+
         if ($status === 'settlement' || ($status === 'capture' && $fraudStatus === 'accept')) {
             $this->tableSessions->settleGatewayPayment($payment['id'], $notification);
 

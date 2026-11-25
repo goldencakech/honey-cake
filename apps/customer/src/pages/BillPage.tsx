@@ -1,9 +1,8 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Banknote, Clock, ExternalLink, Landmark, ReceiptText, Smartphone } from 'lucide-react';
+import { Banknote, Clock, CreditCard, ExternalLink, ReceiptText } from 'lucide-react';
 import {
-  PAYMENT_METHOD_LABEL,
   errorMessage,
   formatRupiah,
   type CustomerSession,
@@ -16,19 +15,26 @@ import { api } from '../lib/api';
 import { useMyOrders } from '../lib/hooks';
 import { useSessionStore } from '../stores/session';
 
-const methods: { value: PaymentMethod; icon: typeof Landmark; description: string }[] = [
-  { value: 'E_WALLET', icon: Smartphone, description: 'GoPay, OVO, DANA, ShopeePay via QRIS' },
-  { value: 'M_BANKING', icon: Landmark, description: 'Transfer ke rekening kafe' },
+const methods: { value: PaymentMethod; icon: typeof CreditCard; description: string }[] = [
+  { value: 'E_WALLET', icon: CreditCard, description: 'Pilih metode yang tersedia di checkout Midtrans' },
   { value: 'CASH', icon: Banknote, description: 'Bayar tunai/kartu di kasir' },
 ];
 
+function paymentMethodLabel(method: PaymentMethod) {
+  return method === 'CASH' ? 'Bayar di Kasir' : 'Pembayaran Online';
+}
+
 export function BillPage() {
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
   const session = useSessionStore((s) => s.session);
   const setSession = useSessionStore((s) => s.setSession);
   const { data, isLoading } = useMyOrders();
   const [method, setMethod] = useState<PaymentMethod>('E_WALLET');
   const [confirming, setConfirming] = useState(false);
+  const [returnStatus, setReturnStatus] = useState<string | null>(null);
+  const handledReturn = useRef(false);
 
   const request = useMutation({
     mutationFn: () => api.post<CustomerSession>('/sessions/current/bill-request', { paymentMethod: method }),
@@ -55,6 +61,23 @@ export function BillPage() {
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
+
+  const refreshPayment = useMutation({
+    mutationFn: () => api.post<{ status: string }>('/sessions/current/payment/refresh', {}),
+    onSuccess: ({ status }) => {
+      setReturnStatus(status);
+      queryClient.invalidateQueries({ queryKey: ['session', 'current'] });
+      queryClient.invalidateQueries({ queryKey: ['orders', 'mine'] });
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('payment') !== 'return' || handledReturn.current) return;
+    handledReturn.current = true;
+    navigate('/bill', { replace: true });
+    refreshPayment.mutate();
+  }, [location.search, navigate]);
 
   if (isLoading || !session) return <PageLoader />;
 
@@ -108,7 +131,14 @@ export function BillPage() {
       </section>
 
       {requested ? (
-        <PaymentInstructions session={session} total={total} startPayment={() => startPayment.mutate()} loading={startPayment.isPending} />
+        <PaymentInstructions
+          session={session}
+          total={total}
+          startPayment={() => startPayment.mutate()}
+          loading={startPayment.isPending}
+          returnStatus={returnStatus}
+          refreshing={refreshPayment.isPending}
+        />
       ) : (
         <section className="px-5 pt-6">
           <h2 className="mb-3 text-lg font-semibold">Metode pembayaran</h2>
@@ -134,7 +164,7 @@ export function BillPage() {
                   <Icon className="size-5" />
                 </span>
                 <span className="flex-1">
-                  <span className="block text-sm font-semibold text-wood-deep">{PAYMENT_METHOD_LABEL[value]}</span>
+                  <span className="block text-sm font-semibold text-wood-deep">{paymentMethodLabel(value)}</span>
                   <span className="block text-xs text-ink-soft">{description}</span>
                 </span>
                 <span
@@ -164,7 +194,7 @@ export function BillPage() {
         open={confirming}
         onClose={() => setConfirming(false)}
         title="Minta tagihan sekarang?"
-        description={`Pembayaran via ${PAYMENT_METHOD_LABEL[method]}. Pesanan baru tidak bisa ditambahkan setelah ini.`}
+        description={`Pembayaran via ${paymentMethodLabel(method)}. Pesanan baru tidak bisa ditambahkan setelah ini.`}
         size="sm"
         footer={
           <>
@@ -191,13 +221,16 @@ function PaymentInstructions({
   total,
   startPayment,
   loading,
+  returnStatus,
+  refreshing,
 }: {
   session: CustomerSession;
   total: number;
   startPayment: () => void;
   loading: boolean;
+  returnStatus: string | null;
+  refreshing: boolean;
 }) {
-  const info = session.paymentInfo;
   const isOnline = session.paymentMethod === 'E_WALLET' || session.paymentMethod === 'M_BANKING';
 
   return (
@@ -205,39 +238,33 @@ function PaymentInstructions({
       <div className="flex items-center gap-3 rounded-2xl bg-honey-soft px-4 py-3.5">
         <Clock className="size-5 shrink-0 text-wood" />
         <p className="text-sm text-wood-dark">
-          {isOnline
-            ? 'Status pembayaran diperbarui otomatis setelah Midtrans mengonfirmasi transaksi.'
-            : 'Menunggu pembayaran di kasir. Halaman ini akan berubah otomatis setelah pembayaran dikonfirmasi.'}
+          {refreshing
+            ? 'Memverifikasi status pembayaran ke Midtrans…'
+            : returnStatus === 'FAILED'
+              ? 'Pembayaran belum berhasil. Anda dapat mencoba checkout kembali.'
+              : returnStatus === 'PENDING'
+                ? 'Pembayaran masih menunggu konfirmasi Midtrans.'
+              : isOnline
+                ? 'Status pembayaran diperbarui otomatis setelah Midtrans mengonfirmasi transaksi.'
+                : 'Menunggu pembayaran di kasir. Halaman ini akan berubah otomatis setelah pembayaran dikonfirmasi.'}
         </p>
       </div>
 
       <div className="rounded-2xl border border-sand/60 bg-paper p-5 shadow-soft">
         <p className="text-xs uppercase tracking-[0.14em] text-ink-faint">Metode</p>
         <p className="mt-1 font-display text-lg font-semibold text-wood-deep">
-          {session.paymentMethod && PAYMENT_METHOD_LABEL[session.paymentMethod]}
+          {session.paymentMethod && paymentMethodLabel(session.paymentMethod)}
         </p>
 
-        {session.paymentMethod === 'E_WALLET' && (
+        {isOnline && (
           <div className="mt-4 rounded-xl bg-cream px-4 py-4 text-sm text-ink-soft">
             Lanjutkan pembayaran melalui halaman checkout Midtrans.
           </div>
         )}
 
-        {session.paymentMethod === 'M_BANKING' && info && (
-          <dl className="mt-4 space-y-2 rounded-xl bg-cream px-4 py-4 text-sm">
-            <Row label="Bank" value={info.bank} />
-            <Row label="No. rekening" value={info.accountNumber} mono />
-            <Row label="Atas nama" value={info.accountHolder} />
-          </dl>
+        {session.paymentMethod === 'CASH' && session.paymentInfo && (
+          <p className="mt-3 text-sm text-ink-soft">{session.paymentInfo.note}</p>
         )}
-
-        {session.paymentMethod === 'M_BANKING' && !info && (
-          <div className="mt-4 rounded-xl bg-cream px-4 py-4 text-sm text-ink-soft">
-            Pilih rekening atau metode pembayaran yang tersedia di checkout Midtrans.
-          </div>
-        )}
-
-        {session.paymentMethod === 'CASH' && info && <p className="mt-3 text-sm text-ink-soft">{info.note}</p>}
 
         <div className="mt-4 flex items-center justify-between border-t border-beige pt-4">
           <span className="text-sm text-ink-soft">Jumlah dibayar</span>
@@ -253,15 +280,6 @@ function PaymentInstructions({
         <p className="text-center text-xs text-ink-faint">Tunjukkan bukti pembayaran ke kasir bila diminta.</p>
       )}
     </section>
-  );
-}
-
-function Row({ label, value, mono }: { label: string; value?: string; mono?: boolean }) {
-  return (
-    <div className="flex justify-between gap-4">
-      <dt className="text-ink-soft">{label}</dt>
-      <dd className={cn('font-semibold text-wood-deep', mono && 'tracking-wider tabular-nums')}>{value}</dd>
-    </div>
   );
 }
 

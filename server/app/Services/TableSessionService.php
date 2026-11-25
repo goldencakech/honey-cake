@@ -140,6 +140,10 @@ class TableSessionService
             throw ApiException::sessionExpired('Sesi meja sudah kedaluwarsa. Silakan hubungi pelayan.');
         }
 
+        if ($session['status'] === Status::SESSION_CLOSED && ! empty($session['forceClosedBy']) && empty($session['onlinePaymentSettled'])) {
+            throw new ApiException(410, 'SESSION_FORCE_CLOSED', 'Sesi meja ditutup oleh admin.');
+        }
+
         if (in_array($session['status'], [Status::SESSION_CLOSED, Status::SESSION_EXPIRED], true)) {
             throw ApiException::sessionExpired();
         }
@@ -274,8 +278,9 @@ class TableSessionService
             }
 
             $session = $this->sessions->findOrFail($payment['sessionId'], $tx, 'Sesi tidak ditemukan.');
+            $forceClosed = $session['status'] === Status::SESSION_CLOSED && ! empty($session['forceClosedBy']);
             if (
-                $session['status'] !== Status::SESSION_BILL_REQUESTED
+                ($session['status'] !== Status::SESSION_BILL_REQUESTED && ! $forceClosed)
                 || ($session['onlinePaymentId'] ?? null) !== $paymentId
                 || ! in_array($session['paymentMethod'] ?? null, ['E_WALLET', 'M_BANKING'], true)
                 || ! in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)
@@ -309,7 +314,7 @@ class TableSessionService
             ]);
             $this->stats->record($tx, $now->format('Y-m-d'), $total, $itemCounts);
 
-            $changes = ['status' => Status::SESSION_CLOSED, 'closedAt' => $now];
+            $changes = ['status' => Status::SESSION_CLOSED, 'closedAt' => $now, 'onlinePaymentSettled' => true];
             $tx->update('table_sessions', $session['id'], $changes);
             $table = $this->tables->find($session['tableId'], $tx);
             if ($table && $table['currentSessionId'] === $session['id']) {
@@ -324,12 +329,6 @@ class TableSessionService
         return $this->db->transaction(function (Transaction $tx) use ($sessionId, $staffId) {
             $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
             $this->assertStatus($session, [Status::SESSION_ACTIVE, Status::SESSION_BILL_REQUESTED], Status::SESSION_CLOSED);
-            if (! empty($session['onlinePaymentId'])) {
-                $payment = $tx->get('payments', $session['onlinePaymentId']);
-                if ($payment && in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)) {
-                    throw new ApiException(409, 'PAYMENT_PENDING', 'Pembayaran online masih menunggu hasil dari Midtrans.');
-                }
-            }
             $table = $this->tables->find($session['tableId'], $tx);
 
             $changes = ['status' => Status::SESSION_CLOSED, 'closedAt' => CarbonImmutable::now(), 'forceClosedBy' => $staffId];

@@ -49,6 +49,30 @@ class MidtransSnapClient
         ];
     }
 
+    public function transactionStatus(string $orderId): array
+    {
+        $serverKey = config('services.midtrans.server_key');
+        if (! is_string($serverKey) || $serverKey === '') {
+            throw new ApiException(503, 'PAYMENT_UNAVAILABLE', 'Pembayaran online belum dikonfigurasi.');
+        }
+
+        $baseUrl = config('services.midtrans.is_production')
+            ? 'https://api.midtrans.com'
+            : 'https://api.sandbox.midtrans.com';
+
+        $response = Http::withBasicAuth($serverKey, '')
+            ->acceptJson()
+            ->timeout(15)
+            ->get($baseUrl.'/v2/'.rawurlencode($orderId).'/status');
+
+        if (! $response->successful() || ! is_array($response->json())) {
+            report(new \RuntimeException('Midtrans transaction status check failed: HTTP '.$response->status()));
+            throw new ApiException(502, 'PAYMENT_STATUS_UNAVAILABLE', 'Status pembayaran belum dapat diperiksa.');
+        }
+
+        return $response->json();
+    }
+
     public function hasValidSignature(array $notification): bool
     {
         $serverKey = config('services.midtrans.server_key');

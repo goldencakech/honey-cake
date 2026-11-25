@@ -44,6 +44,7 @@ Route::prefix('v1')->group(function () {
         Route::get('sessions/current', [SessionController::class, 'current']);
         Route::post('sessions/current/bill-request', [SessionController::class, 'requestBill']);
         Route::post('sessions/current/payment', [PaymentController::class, 'start']);
+        Route::post('sessions/current/payment/refresh', [PaymentController::class, 'refresh']);
         Route::post('orders', [OrderController::class, 'store'])->middleware('throttle:orders');
         Route::get('orders/mine', [OrderController::class, 'mine']);
     });

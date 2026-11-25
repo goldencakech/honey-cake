@@ -441,7 +441,7 @@ function SessionDrawer({
         open={confirmForce}
         onClose={() => setConfirmForce(false)}
         title="Tutup sesi secara paksa?"
-        description="Gunakan bila pelanggan pergi tanpa membayar. Tidak ada pembayaran yang dicatat."
+        description="Sesi dan meja akan ditutup tanpa mencatat pembayaran manual. Jika Midtrans mengonfirmasi transaksi tertunda setelahnya, sistem tetap akan mencatatnya."
         confirmLabel="Tutup paksa"
         tone="danger"
         loading={forceClose.isPending}

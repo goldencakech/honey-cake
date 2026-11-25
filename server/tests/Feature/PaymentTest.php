@@ -90,16 +90,22 @@ class PaymentTest extends FeatureTestCase
             ->assertStatus(409)->assertJsonPath('error.code', 'PAYMENT_PENDING');
         $admin = $this->staff('admin');
         $this->as($admin['token'])->postJson("/api/v1/sessions/{$session['sessionId']}/force-close")
-            ->assertStatus(409)->assertJsonPath('error.code', 'PAYMENT_PENDING');
+            ->assertOk()->assertJsonPath('data.status', 'CLOSED');
 
         $repository = $this->app->make(PaymentRepository::class);
         $payment = $repository->get($repository->query()->where('sessionId', '==', $session['sessionId']))[0];
         $this->assertSame('PENDING', $payment['status']);
         $this->assertSame(35000, $payment['totalAmount']);
+        $this->assertSame('CLOSED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
+        $this->assertError(
+            $this->as($session['customerToken'])->getJson('/api/v1/sessions/current'),
+            410,
+            'SESSION_FORCE_CLOSED',
+        );
 
         $pending = $this->notification($payment['providerOrderId'], '35000.00', $serverKey, 'pending');
         $this->postJson('/api/v1/payments/midtrans/notification', $pending)->assertOk();
-        $this->assertSame('BILL_REQUESTED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
+        $this->assertSame('CLOSED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
 
         $settled = $this->notification($payment['providerOrderId'], '35000.00', $serverKey, 'settlement');
         $this->postJson('/api/v1/payments/midtrans/notification', $settled)->assertOk();
@@ -108,6 +114,11 @@ class PaymentTest extends FeatureTestCase
         $payment = $this->app->make(PaymentRepository::class)->find($payment['id']);
         $this->assertSame('PAID', $payment['status']);
         $this->assertSame('CLOSED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
+        $this->assertError(
+            $this->as($session['customerToken'])->getJson('/api/v1/sessions/current'),
+            410,
+            'SESSION_EXPIRED',
+        );
         $this->assertNull($this->app->make(TableRepository::class)->find($session['table']['id'])['currentSessionId']);
 
         $stats = $this->app->make(DailyStatsRepository::class)->find(now()->format('Y-m-d'));
@@ -184,6 +195,48 @@ class PaymentTest extends FeatureTestCase
             ->assertUnauthorized()->assertJsonPath('error.code', 'INVALID_PAYMENT_SIGNATURE');
         $this->assertSame('PENDING', $repository->find($payment['id'])['status']);
         $this->assertSame('BILL_REQUESTED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
+    }
+
+    public function test_customer_return_refreshes_settlement_from_midtrans_status_api(): void
+    {
+        $serverKey = 'sandbox-server-key';
+        config()->set('services.midtrans.server_key', $serverKey);
+        config()->set('services.midtrans.is_production', false);
+        Http::fake([
+            '*snap/v1/transactions' => Http::response([
+                'token' => 'snap-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
+            ], 201),
+            '*v2/*/status' => function (\Illuminate\Http\Client\Request $request) {
+                $orderId = basename(dirname((string) parse_url($request->url(), PHP_URL_PATH)));
+
+                return Http::response([
+                    'order_id' => $orderId,
+                    'status_code' => '200',
+                    'gross_amount' => '35000.00',
+                    'transaction_status' => 'settlement',
+                    'transaction_id' => 'midtrans-transaction-123',
+                    'fraud_status' => 'accept',
+                ]);
+            },
+        ]);
+
+        $cake = $this->menu();
+        $session = $this->openSession();
+        $this->as($session['customerToken'])->postJson('/api/v1/orders', [
+            'items' => [['menuId' => $cake['id'], 'quantity' => 1]],
+        ])->assertCreated();
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/bill-request', ['paymentMethod' => 'E_WALLET'])->assertOk();
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/payment', [])->assertOk();
+
+        $repository = $this->app->make(PaymentRepository::class);
+        $payment = $repository->get($repository->query()->where('sessionId', '==', $session['sessionId']))[0];
+
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/payment/refresh')
+            ->assertOk()->assertJsonPath('data.status', 'PAID');
+
+        $this->assertSame('PAID', $repository->find($payment['id'])['status']);
+        $this->assertSame('CLOSED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
     }
 
     private function notification(string $orderId, string $amount, string $serverKey, string $status): array

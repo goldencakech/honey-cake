@@ -13,6 +13,8 @@ export const api = createApiClient({
     if (error.code === 'SESSION_EXPIRED') {
       // Sesi yang sudah meminta tagihan lalu berakhir = dibayar & ditutup kasir.
       end(session?.status === 'BILL_REQUESTED' ? 'closed' : 'expired');
+    } else if (error.code === 'SESSION_FORCE_CLOSED') {
+      end('expired');
     } else {
       end('invalid');
     }
