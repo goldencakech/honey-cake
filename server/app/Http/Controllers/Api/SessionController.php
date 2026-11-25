@@ -136,7 +136,7 @@ class SessionController extends Controller
             'paymentMethod' => $method,
             'expiresAt' => $session['expiresAt'],
             'billRequestedAt' => $session['billRequestedAt'] ?? null,
-            'paymentInfo' => $method ? (config('honeycake.payment_info')[$method] ?? null) : null,
+            'paymentInfo' => $method === 'CASH' ? config('honeycake.payment_info.CASH') : null,
         ];
     }
 }

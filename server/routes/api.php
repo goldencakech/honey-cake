@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\MenuController;
 use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\SessionController;
 use App\Http\Controllers\Api\TableController;
 use App\Http\Controllers\Api\UserController;
@@ -34,6 +35,7 @@ Route::prefix('v1')->group(function () {
     Route::get('menus', [MenuController::class, 'index']);
     Route::get('menus/{id}', [MenuController::class, 'show']);
     Route::get('categories', [CategoryController::class, 'index']);
+    Route::post('payments/midtrans/notification', [PaymentController::class, 'notification']);
 
     // ---- Pelanggan (QR -> JWT customer) ------------------------------------
     Route::post('sessions/enter', [SessionController::class, 'enter'])->middleware('throttle:enter');
@@ -41,6 +43,7 @@ Route::prefix('v1')->group(function () {
     Route::middleware(['jwt:customer', 'throttle:customer'])->group(function () {
         Route::get('sessions/current', [SessionController::class, 'current']);
         Route::post('sessions/current/bill-request', [SessionController::class, 'requestBill']);
+        Route::post('sessions/current/payment', [PaymentController::class, 'start']);
         Route::post('orders', [OrderController::class, 'store'])->middleware('throttle:orders');
         Route::get('orders/mine', [OrderController::class, 'mine']);
     });

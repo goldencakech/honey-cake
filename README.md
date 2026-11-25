@@ -75,8 +75,18 @@ Password semua akun demo = nilai `SEED_PASSWORD` di `server/.env`.
 3. Pelanggan memesan, pesan susulan, memantau status (diperbarui otomatis tiap 5 detik).
 4. **Papan Dapur**: Menunggu → Disiapkan → Siap Diantar → Diantar.
 5. Pelanggan **Minta Tagihan** + pilih metode → pemesanan terkunci.
-6. **Kasir**: Konfirmasi & Tutup → payment + `daily_stats` tercatat dalam satu transaksi, meja kosong,
-   layar pelanggan beralih ke "Terima kasih".
+6. Untuk **E-Wallet/M-Banking**, pelanggan lanjut ke Midtrans Snap; notifikasi server terverifikasi menutup sesi otomatis.
+   Untuk **Tunai**, kasir mengonfirmasi pembayaran dan menutup sesi. Keduanya mencatat payment + `daily_stats`
+   dalam satu transaksi dan mengosongkan meja.
+
+### Midtrans Sandbox
+
+Atur `MIDTRANS_SERVER_KEY` dan `MIDTRANS_IS_PRODUCTION=false` di `server/.env`. Pilih metode E-Wallet atau
+M-Banking pada tagihan pelanggan untuk membuka checkout Snap; metode Tunai tetap dibayar di kasir. Di dashboard
+Midtrans, atur Payment Notification URL ke `https://<api-public>/api/v1/payments/midtrans/notification`.
+URL notifikasi harus dapat diakses Midtrans (gunakan HTTPS atau tunnel saat pengembangan lokal). Sesi online
+hanya ditutup setelah backend memverifikasi signature, jumlah, dan status notifikasi; jangan menganggap redirect
+kembali dari browser sebagai bukti pembayaran. Client Key tidak diperlukan untuk alur redirect ini.
 
 ## Pengujian
 
@@ -118,4 +128,4 @@ Vitest + React Testing Library: store keranjang, kartu menu, dan form login.
 - **UI staff** memakai komponen Tailwind sendiri (bukan Ant Design) agar gaya earthy konsisten di kedua aplikasi.
 - Endpoint tambahan di luar tabel 3.3: `GET /sessions/{id}`, `POST /sessions/{id}/rotate-token`,
   `POST /sessions/{id}/force-close` (FR-014), `PATCH /orders/{id}/approve` (persetujuan pesanan pertama).
-- Pembayaran tanpa payment gateway: informasi rekening/QRIS statis diatur lewat `PAYMENT_*` di `server/.env`.
+- Pembayaran E-Wallet/M-Banking memakai Midtrans Snap; `CASH` tetap dibayar langsung di kasir.

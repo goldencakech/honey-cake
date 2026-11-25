@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Repositories\DailyStatsRepository;
 use App\Repositories\PaymentRepository;
+use App\Repositories\SessionRepository;
 use App\Repositories\TableRepository;
+use Illuminate\Support\Facades\Http;
 
 class PaymentTest extends FeatureTestCase
 {
@@ -24,8 +26,8 @@ class PaymentTest extends FeatureTestCase
         // Tidak bisa ditutup sebelum Request Bill
         $this->assertError($this->as($cashier['token'])->postJson("/api/v1/sessions/{$session['sessionId']}/close"), 409, 'INVALID_TRANSITION');
 
-        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/bill-request', ['paymentMethod' => 'E_WALLET'])
-            ->assertOk()->assertJsonPath('data.paymentInfo.title', 'QRIS / E-Wallet');
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/bill-request', ['paymentMethod' => 'CASH'])
+            ->assertOk()->assertJsonPath('data.paymentInfo.title', 'Bayar di Kasir');
 
         $this->as($cashier['token'])->getJson('/api/v1/sessions?status=BILL_REQUESTED&withOrders=1')
             ->assertOk()->assertJsonPath('data.0.total', 90000)->assertJsonPath('data.0.undeliveredCount', 1);
@@ -34,7 +36,7 @@ class PaymentTest extends FeatureTestCase
             ->assertOk()
             ->assertJsonPath('data.session.status', 'CLOSED')
             ->assertJsonPath('data.payment.totalAmount', 90000)
-            ->assertJsonPath('data.payment.method', 'E_WALLET');
+            ->assertJsonPath('data.payment.method', 'CASH');
 
         $payments = $this->app->make(PaymentRepository::class)->paidBetween(today(), today()->addDay());
         $this->assertCount(1, $payments);
@@ -58,5 +60,100 @@ class PaymentTest extends FeatureTestCase
             ->assertOk()->assertJsonPath('data.0.name', 'Honey Spiced Cake')->assertJsonPath('data.0.quantity', 2);
         $this->as($cashier['token'])->getJson('/api/v1/dashboard/sales?days=7')
             ->assertOk()->assertJsonCount(7, 'data')->assertJsonPath('data.6.totalSales', 90000);
+    }
+
+    public function test_midtrans_notification_settles_once_and_closes_session(): void
+    {
+        $serverKey = 'sandbox-server-key';
+        config()->set('services.midtrans.server_key', $serverKey);
+        config()->set('services.midtrans.is_production', false);
+        Http::fake(['*snap/v1/transactions' => Http::response([
+            'token' => 'snap-token',
+            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
+        ], 201)]);
+
+        $cake = $this->menu();
+        $session = $this->openSession();
+        $this->as($session['customerToken'])->postJson('/api/v1/orders', [
+            'items' => [['menuId' => $cake['id'], 'quantity' => 1]],
+        ])->assertCreated();
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/bill-request', ['paymentMethod' => 'E_WALLET'])->assertOk();
+
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/payment', [])->assertOk()
+            ->assertJsonPath('data.status', 'PENDING')
+            ->assertJsonPath('data.redirectUrl', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token');
+
+        $cashier = $this->staff('cashier');
+        $this->as($cashier['token'])->postJson("/api/v1/sessions/{$session['sessionId']}/close")
+            ->assertStatus(409)->assertJsonPath('error.code', 'ONLINE_PAYMENT_REQUIRED');
+        $this->as($cashier['token'])->postJson("/api/v1/sessions/{$session['sessionId']}/reopen")
+            ->assertStatus(409)->assertJsonPath('error.code', 'PAYMENT_PENDING');
+        $admin = $this->staff('admin');
+        $this->as($admin['token'])->postJson("/api/v1/sessions/{$session['sessionId']}/force-close")
+            ->assertStatus(409)->assertJsonPath('error.code', 'PAYMENT_PENDING');
+
+        $repository = $this->app->make(PaymentRepository::class);
+        $payment = $repository->get($repository->query()->where('sessionId', '==', $session['sessionId']))[0];
+        $this->assertSame('PENDING', $payment['status']);
+        $this->assertSame(35000, $payment['totalAmount']);
+
+        $pending = $this->notification($payment['providerOrderId'], '35000.00', $serverKey, 'pending');
+        $this->postJson('/api/v1/payments/midtrans/notification', $pending)->assertOk();
+        $this->assertSame('BILL_REQUESTED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
+
+        $settled = $this->notification($payment['providerOrderId'], '35000.00', $serverKey, 'settlement');
+        $this->postJson('/api/v1/payments/midtrans/notification', $settled)->assertOk();
+        $this->postJson('/api/v1/payments/midtrans/notification', $settled)->assertOk();
+
+        $payment = $this->app->make(PaymentRepository::class)->find($payment['id']);
+        $this->assertSame('PAID', $payment['status']);
+        $this->assertSame('CLOSED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
+        $this->assertNull($this->app->make(TableRepository::class)->find($session['table']['id'])['currentSessionId']);
+
+        $stats = $this->app->make(DailyStatsRepository::class)->find(now()->format('Y-m-d'));
+        $this->assertSame(35000, $stats['totalSales']);
+        $this->assertSame(1, $stats['paidSessions']);
+    }
+
+    public function test_invalid_midtrans_signature_does_not_settle_payment(): void
+    {
+        config()->set('services.midtrans.server_key', 'sandbox-server-key');
+        Http::fake(['*snap/v1/transactions' => Http::response([
+            'token' => 'snap-token',
+            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
+        ], 201)]);
+
+        $cake = $this->menu();
+        $session = $this->openSession();
+        $this->as($session['customerToken'])->postJson('/api/v1/orders', [
+            'items' => [['menuId' => $cake['id'], 'quantity' => 1]],
+        ])->assertCreated();
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/bill-request', ['paymentMethod' => 'M_BANKING'])->assertOk();
+        $this->as($session['customerToken'])->postJson('/api/v1/sessions/current/payment', [])->assertOk();
+
+        $repository = $this->app->make(PaymentRepository::class);
+        $payment = $repository->get($repository->query()->where('sessionId', '==', $session['sessionId']))[0];
+        $notification = $this->notification($payment['providerOrderId'], '35000.00', 'sandbox-server-key', 'settlement');
+        $notification['signature_key'] = str_repeat('0', 128);
+
+        $this->postJson('/api/v1/payments/midtrans/notification', $notification)
+            ->assertUnauthorized()->assertJsonPath('error.code', 'INVALID_PAYMENT_SIGNATURE');
+        $this->assertSame('PENDING', $repository->find($payment['id'])['status']);
+        $this->assertSame('BILL_REQUESTED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
+    }
+
+    private function notification(string $orderId, string $amount, string $serverKey, string $status): array
+    {
+        $notification = [
+            'order_id' => $orderId,
+            'status_code' => '200',
+            'gross_amount' => $amount,
+            'transaction_status' => $status,
+            'transaction_id' => 'midtrans-transaction-123',
+            'fraud_status' => 'accept',
+        ];
+        $notification['signature_key'] = hash('sha512', $orderId.'200'.$amount.$serverKey);
+
+        return $notification;
     }
 }

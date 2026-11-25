@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Banknote, CheckCircle2, Landmark, ReceiptText, RotateCcw, Smartphone } from 'lucide-react';
+import { AlertTriangle, Banknote, CheckCircle2, Clock, Landmark, ReceiptText, RotateCcw, Smartphone } from 'lucide-react';
 import {
   PAYMENT_METHOD_LABEL,
   POLL_INTERVAL,
@@ -164,37 +164,22 @@ export function CashierPage() {
                 </div>
 
                 <div className="space-y-4">
-                  <div>
-                    <p className="mb-2 text-sm font-semibold text-wood-dark">Metode pembayaran</p>
-                    <div className="space-y-2">
-                      {(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map((m) => {
-                        const Icon = METHOD_ICON[m];
-                        return (
-                          <button
-                            key={m}
-                            onClick={() => setMethod(m)}
-                            className={cn(
-                              'flex h-12 w-full cursor-pointer items-center gap-3 rounded-xl border px-3 text-sm transition-colors',
-                              method === m ? 'border-olive bg-olive-soft font-medium text-olive-dark' : 'border-sand text-ink-soft hover:bg-cream',
-                            )}
-                          >
-                            <Icon className="size-4" />
-                            {PAYMENT_METHOD_LABEL[m]}
-                            {selected.paymentMethod === m && <span className="ml-auto text-[11px] text-ink-faint">dipilih pelanggan</span>}
-                          </button>
-                        );
-                      })}
+                  {selected.paymentMethod === 'CASH' ? (
+                    <>
+                      <p className="text-sm text-ink-soft">Pelanggan akan membayar tunai langsung di kasir.</p>
+                      <Button size="lg" variant="olive" block icon={<CheckCircle2 className="size-5" />} onClick={() => setConfirm('close')}>
+                        Konfirmasi & Tutup
+                      </Button>
+                      <Button variant="secondary" block icon={<RotateCcw className="size-4" />} onClick={() => setConfirm('reopen')}>
+                        Buka kembali sesi
+                      </Button>
+                    </>
+                  ) : (
+                    <div className="flex items-start gap-3 rounded-xl bg-honey-soft p-4 text-sm text-wood-dark">
+                      <Clock className="mt-0.5 size-4 shrink-0" />
+                      Pembayaran {selected.paymentMethod && PAYMENT_METHOD_LABEL[selected.paymentMethod]} ditangani Midtrans. Sesi akan tertutup otomatis setelah notifikasi pembayaran terverifikasi.
                     </div>
-                  </div>
-                  <Button size="lg" variant="olive" block icon={<CheckCircle2 className="size-5" />} onClick={() => setConfirm('close')}>
-                    Konfirmasi & Tutup
-                  </Button>
-                  <Button variant="secondary" block icon={<RotateCcw className="size-4" />} onClick={() => setConfirm('reopen')}>
-                    Buka kembali sesi
-                  </Button>
-                  <p className="text-xs leading-relaxed text-ink-faint">
-                    Untuk M-Banking/E-Wallet, pastikan dana sudah masuk ke rekening/QRIS kafe sebelum konfirmasi.
-                  </p>
+                  )}
                 </div>
               </div>
             </Card>

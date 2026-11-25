@@ -123,9 +123,13 @@ export interface Payment {
   tableNumber: number;
   method: PaymentMethod;
   totalAmount: number;
-  status: 'PAID';
-  confirmedBy: string;
-  paidAt: string;
+  status: 'CREATING' | 'PENDING' | 'FAILED' | 'PAID';
+  confirmedBy?: string | null;
+  gateway?: 'MIDTRANS';
+  providerOrderId?: string;
+  providerTransactionId?: string | null;
+  redirectUrl?: string;
+  paidAt: string | null;
 }
 
 export interface PaymentInfo {

@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { QRCodeSVG } from 'qrcode.react';
-import { Banknote, Clock, Landmark, ReceiptText, Smartphone } from 'lucide-react';
+import { Banknote, Clock, ExternalLink, Landmark, ReceiptText, Smartphone } from 'lucide-react';
 import {
   PAYMENT_METHOD_LABEL,
   errorMessage,
@@ -37,12 +36,24 @@ export function BillPage() {
       setSession(updated);
       setConfirming(false);
       queryClient.invalidateQueries({ queryKey: ['orders', 'mine'] });
-      toast.success('Tagihan diminta. Kasir akan segera memproses.');
+      if (updated.paymentMethod === 'CASH') {
+        toast.success('Tagihan diminta. Silakan lanjutkan pembayaran di kasir.');
+      } else {
+        startPayment.mutate();
+      }
     },
     onError: (error) => {
       setConfirming(false);
       toast.error(errorMessage(error));
     },
+  });
+
+  const startPayment = useMutation({
+    mutationFn: () => api.post<{ status: string; redirectUrl: string }>('/sessions/current/payment', {}),
+    onSuccess: (payment) => {
+      if (payment.redirectUrl) window.location.assign(payment.redirectUrl);
+    },
+    onError: (error) => toast.error(errorMessage(error)),
   });
 
   if (isLoading || !session) return <PageLoader />;
@@ -97,7 +108,7 @@ export function BillPage() {
       </section>
 
       {requested ? (
-        <PaymentInstructions session={session} total={total} />
+        <PaymentInstructions session={session} total={total} startPayment={() => startPayment.mutate()} loading={startPayment.isPending} />
       ) : (
         <section className="px-5 pt-6">
           <h2 className="mb-3 text-lg font-semibold">Metode pembayaran</h2>
@@ -175,15 +186,28 @@ export function BillPage() {
   );
 }
 
-function PaymentInstructions({ session, total }: { session: CustomerSession; total: number }) {
+function PaymentInstructions({
+  session,
+  total,
+  startPayment,
+  loading,
+}: {
+  session: CustomerSession;
+  total: number;
+  startPayment: () => void;
+  loading: boolean;
+}) {
   const info = session.paymentInfo;
+  const isOnline = session.paymentMethod === 'E_WALLET' || session.paymentMethod === 'M_BANKING';
 
   return (
     <section className="space-y-4 px-5 pt-6">
       <div className="flex items-center gap-3 rounded-2xl bg-honey-soft px-4 py-3.5">
         <Clock className="size-5 shrink-0 text-wood" />
         <p className="text-sm text-wood-dark">
-          Menunggu konfirmasi kasir. Halaman ini akan berubah otomatis setelah pembayaran dikonfirmasi.
+          {isOnline
+            ? 'Status pembayaran diperbarui otomatis setelah Midtrans mengonfirmasi transaksi.'
+            : 'Menunggu pembayaran di kasir. Halaman ini akan berubah otomatis setelah pembayaran dikonfirmasi.'}
         </p>
       </div>
 
@@ -193,18 +217,9 @@ function PaymentInstructions({ session, total }: { session: CustomerSession; tot
           {session.paymentMethod && PAYMENT_METHOD_LABEL[session.paymentMethod]}
         </p>
 
-        {session.paymentMethod === 'E_WALLET' && info && (
-          <div className="mt-4 flex flex-col items-center gap-3 rounded-xl bg-cream px-4 py-5">
-            <div className="rounded-xl bg-white p-3 shadow-soft">
-              <QRCodeSVG
-                value={`QRIS|${info.merchant}|${info.nmid}|MEJA-${session.tableNumber}|${total}`}
-                size={168}
-                fgColor="#35251b"
-                level="M"
-              />
-            </div>
-            <p className="text-sm font-semibold text-wood-deep">{info.merchant}</p>
-            <p className="text-xs text-ink-faint">NMID {info.nmid}</p>
+        {session.paymentMethod === 'E_WALLET' && (
+          <div className="mt-4 rounded-xl bg-cream px-4 py-4 text-sm text-ink-soft">
+            Lanjutkan pembayaran melalui halaman checkout Midtrans.
           </div>
         )}
 
@@ -216,6 +231,12 @@ function PaymentInstructions({ session, total }: { session: CustomerSession; tot
           </dl>
         )}
 
+        {session.paymentMethod === 'M_BANKING' && !info && (
+          <div className="mt-4 rounded-xl bg-cream px-4 py-4 text-sm text-ink-soft">
+            Pilih rekening atau metode pembayaran yang tersedia di checkout Midtrans.
+          </div>
+        )}
+
         {session.paymentMethod === 'CASH' && info && <p className="mt-3 text-sm text-ink-soft">{info.note}</p>}
 
         <div className="mt-4 flex items-center justify-between border-t border-beige pt-4">
@@ -223,7 +244,14 @@ function PaymentInstructions({ session, total }: { session: CustomerSession; tot
           <span className="font-display text-xl font-semibold text-wood-deep">{formatRupiah(total)}</span>
         </div>
       </div>
-      <p className="text-center text-xs text-ink-faint">Tunjukkan bukti pembayaran ke kasir bila diminta.</p>
+      {isOnline ? (
+        <Button block loading={loading} onClick={startPayment}>
+          <ExternalLink className="size-4" />
+          Lanjutkan pembayaran
+        </Button>
+      ) : (
+        <p className="text-center text-xs text-ink-faint">Tunjukkan bukti pembayaran ke kasir bila diminta.</p>
+      )}
     </section>
   );
 }

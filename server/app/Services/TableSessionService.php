@@ -184,17 +184,25 @@ class TableSessionService
 
     public function reopen(string $sessionId): array
     {
-        $session = $this->sessions->findOrFail($sessionId, message: 'Sesi tidak ditemukan.');
-        $this->assertStatus($session, [Status::SESSION_BILL_REQUESTED], Status::SESSION_ACTIVE);
+        return $this->db->transaction(function (Transaction $tx) use ($sessionId) {
+            $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
+            $this->assertStatus($session, [Status::SESSION_BILL_REQUESTED], Status::SESSION_ACTIVE);
 
-        $changes = ['status' => Status::SESSION_ACTIVE, 'paymentMethod' => null, 'billRequestedAt' => null];
-        // Pastikan sesi yang dibuka kembali tidak langsung kedaluwarsa.
-        if ($this->isOverdue($session, CarbonImmutable::now())) {
-            $changes['expiresAt'] = CarbonImmutable::now()->addHours(config('honeycake.session.extend_hours'));
-        }
-        $this->sessions->update($sessionId, $changes);
+            if (! empty($session['onlinePaymentId'])) {
+                $payment = $tx->get('payments', $session['onlinePaymentId']);
+                if ($payment && in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)) {
+                    throw new ApiException(409, 'PAYMENT_PENDING', 'Pembayaran online masih menunggu hasil dari Midtrans.');
+                }
+            }
 
-        return array_merge($session, $changes);
+            $changes = ['status' => Status::SESSION_ACTIVE, 'paymentMethod' => null, 'billRequestedAt' => null];
+            if ($this->isOverdue($session, CarbonImmutable::now())) {
+                $changes['expiresAt'] = CarbonImmutable::now()->addHours(config('honeycake.session.extend_hours'));
+            }
+            $tx->update('table_sessions', $sessionId, $changes);
+
+            return array_merge($session, $changes);
+        });
     }
 
     /**
@@ -207,10 +215,14 @@ class TableSessionService
             $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
             $this->assertStatus($session, [Status::SESSION_BILL_REQUESTED], Status::SESSION_CLOSED);
 
+            if (($session['paymentMethod'] ?? null) !== 'CASH' || ($method !== null && $method !== 'CASH')) {
+                throw new ApiException(409, 'ONLINE_PAYMENT_REQUIRED', 'Pembayaran online hanya dapat dikonfirmasi oleh Midtrans.');
+            }
+
             $orders = $this->orders->forSession($sessionId, $tx);
             $table = $this->tables->find($session['tableId'], $tx);
             $now = CarbonImmutable::now();
-            $method ??= $session['paymentMethod'] ?? 'CASH';
+            $method = 'CASH';
             $total = OrderRepository::billTotal($orders);
 
             $itemCounts = [];
@@ -246,12 +258,74 @@ class TableSessionService
         });
     }
 
+    public function settleGatewayPayment(string $paymentId, array $notification): void
+    {
+        $this->db->transaction(function (Transaction $tx) use ($paymentId, $notification) {
+            $payment = $tx->get('payments', $paymentId);
+            if (! $payment) {
+                throw ApiException::notFound('Pembayaran tidak ditemukan.');
+            }
+            if (($payment['status'] ?? null) === 'PAID') {
+                return;
+            }
+
+            $session = $this->sessions->findOrFail($payment['sessionId'], $tx, 'Sesi tidak ditemukan.');
+            if (
+                $session['status'] !== Status::SESSION_BILL_REQUESTED
+                || ($session['onlinePaymentId'] ?? null) !== $paymentId
+                || ! in_array($session['paymentMethod'] ?? null, ['E_WALLET', 'M_BANKING'], true)
+                || ! in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)
+            ) {
+                throw new ApiException(409, 'PAYMENT_NOT_SETTLEABLE', 'Sesi tidak dapat menerima pembayaran ini.');
+            }
+
+            $orders = $this->orders->forSession($session['id'], $tx);
+            $total = OrderRepository::billTotal($orders);
+            if ($total !== (int) $payment['totalAmount']) {
+                throw new ApiException(422, 'PAYMENT_AMOUNT_MISMATCH', 'Jumlah pembayaran tidak sesuai dengan tagihan.');
+            }
+
+            $now = CarbonImmutable::now();
+            $itemCounts = [];
+            foreach ($orders as $order) {
+                if ($order['orderStatus'] === Status::ORDER_CANCELLED) {
+                    continue;
+                }
+                foreach ($order['orderItems'] as $item) {
+                    $itemCounts[$item['menuId']] = ($itemCounts[$item['menuId']] ?? 0) + (int) $item['quantity'];
+                }
+            }
+
+            $tx->update('payments', $paymentId, [
+                'status' => 'PAID',
+                'paidAt' => $now,
+                'providerTransactionId' => $notification['transaction_id'] ?? null,
+                'providerTransactionStatus' => $notification['transaction_status'],
+                'fraudStatus' => $notification['fraud_status'] ?? null,
+            ]);
+            $this->stats->record($tx, $now->format('Y-m-d'), $total, $itemCounts);
+
+            $changes = ['status' => Status::SESSION_CLOSED, 'closedAt' => $now];
+            $tx->update('table_sessions', $session['id'], $changes);
+            $table = $this->tables->find($session['tableId'], $tx);
+            if ($table && $table['currentSessionId'] === $session['id']) {
+                $tx->update('tables', $table['id'], ['currentSessionId' => null]);
+            }
+        });
+    }
+
     /** Tutup paksa oleh Admin (pelanggan pergi tanpa tagihan). Tidak mencatat pembayaran. */
     public function forceClose(string $sessionId, string $staffId): array
     {
         return $this->db->transaction(function (Transaction $tx) use ($sessionId, $staffId) {
             $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
             $this->assertStatus($session, [Status::SESSION_ACTIVE, Status::SESSION_BILL_REQUESTED], Status::SESSION_CLOSED);
+            if (! empty($session['onlinePaymentId'])) {
+                $payment = $tx->get('payments', $session['onlinePaymentId']);
+                if ($payment && in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)) {
+                    throw new ApiException(409, 'PAYMENT_PENDING', 'Pembayaran online masih menunggu hasil dari Midtrans.');
+                }
+            }
             $table = $this->tables->find($session['tableId'], $tx);
 
             $changes = ['status' => Status::SESSION_CLOSED, 'closedAt' => CarbonImmutable::now(), 'forceClosedBy' => $staffId];

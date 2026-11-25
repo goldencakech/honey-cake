@@ -11,6 +11,20 @@ use App\Support\Firestore\FirestoreClient;
 use Illuminate\Console\Command;
 
 /**
+ * Database schema / struktur data utama HoneyCake.
+ *
+ * Aplikasi ini menggunakan Firestore (bukan migration SQL), sehingga schema
+ * didefinisikan melalui bentuk dokumen yang dibuat saat seeding dan repository.
+ *
+ * Koleksi utama:
+ * - users: { id, name, email, password, role, isActive, createdAt, ... }
+ * - categories: { id, name, sortOrder, isDeleted, createdAt, ... }
+ * - menus: { id, categoryId, name, price, description, imageUrl, variants, isAvailable, ... }
+ * - tables: { id, tableNumber, capacity, isActive, isDeleted, currentSessionId, createdAt }
+ * - sessions: { id, tableId, startedAt, endedAt, status, customerName, ... }
+ * - orders: { id, sessionId, tableId, items, status, total, createdAt, ... }
+ * - payments: { id, orderId, method, amount, status, createdAt, ... }
+ *
  * Data awal: akun admin pertama + staff demo, kategori, menu, dan meja.
  * Password semua akun demo diambil dari SEED_PASSWORD di .env.
  */

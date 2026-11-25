@@ -1,0 +1,473 @@
+{
+  "info": {
+    "_postman_id": "8670c44a-8fd1-4f4b-b591-d0fc21e44a2b",
+    "name": "HoneyCake API Smoke Test",
+    "description": "Run in order with the Collection Runner. Default paymentMethod=CASH runs a complete cash checkout. Set paymentMethod to E_WALLET or M_BANKING to test Midtrans Snap initiation; a real successful payment still requires Midtrans to call the configured public notification URL.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000", "type": "string" },
+    { "key": "waiterEmail", "value": "waiter@honeycake.com", "type": "string" },
+    { "key": "cashierEmail", "value": "kasir@honeycake.com", "type": "string" },
+    { "key": "staffPassword", "value": "", "type": "string" },
+    { "key": "paymentMethod", "value": "CASH", "type": "string" },
+    { "key": "waiterToken", "value": "", "type": "string" },
+    { "key": "cashierToken", "value": "", "type": "string" },
+    { "key": "customerToken", "value": "", "type": "string" },
+    { "key": "tableId", "value": "", "type": "string" },
+    { "key": "sessionId", "value": "", "type": "string" },
+    { "key": "qrToken", "value": "", "type": "string" },
+    { "key": "menuId", "value": "", "type": "string" },
+    { "key": "orderId", "value": "", "type": "string" },
+    { "key": "orderTotal", "value": "", "type": "string" },
+    { "key": "snapRedirectUrl", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "01 - Health and catalog",
+      "item": [
+        {
+          "name": "Health and Firestore connection",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/health",
+            "description": "Expected HTTP 200 and data.firestore=ok. This is the first gate; currently your server returned 503 and firestore=unreachable."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Health endpoint responds successfully', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Firestore is reachable', function () { pm.expect(body.data.firestore).to.eql('ok'); });",
+                  "pm.test('Health response identifies emulator mode', function () { pm.expect(body.data).to.have.property('emulator'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List categories",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/categories"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Categories request succeeds', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Categories are returned as an array', function () { pm.expect(body.success).to.eql(true); pm.expect(body.data).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List available menus and select one",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/menus?isAvailable=true&limit=50"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Menu request succeeds', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "const menu = (body.data || []).find(function (entry) { return entry.isAvailable; });",
+                  "pm.test('At least one available menu exists', function () { pm.expect(menu, 'Seed menus or create an available menu first').to.exist; });",
+                  "if (menu) { pm.collectionVariables.set('menuId', menu.id); pm.collectionVariables.set('orderTotal', String(menu.price)); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 - Cashier checkout flow (run in order)",
+      "item": [
+        {
+          "name": "Login as waiter",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{waiterEmail}}\",\n  \"password\": \"{{staffPassword}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Waiter login succeeds', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Logged-in user has waiter role', function () { pm.expect(body.data.user.role).to.eql('waiter'); });",
+                  "pm.collectionVariables.set('waiterToken', body.data.accessToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List tables and choose an idle table",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{waiterToken}}" }],
+            "url": "{{baseUrl}}/api/v1/tables"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Table list succeeds', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "const table = (body.data || []).find(function (entry) { return entry.isActive && !entry.currentSessionId; });",
+                  "pm.test('At least one active idle table exists', function () { pm.expect(table, 'Create/seed an active table, or finish any current session').to.exist; });",
+                  "if (table) pm.collectionVariables.set('tableId', table.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create table session and QR token",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{waiterToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/tables/{{tableId}}/sessions"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Session is created', function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Session and QR token are returned', function () { pm.expect(body.data.session.id).to.be.a('string'); pm.expect(body.data.token).to.be.a('string'); });",
+                  "pm.collectionVariables.set('sessionId', body.data.session.id);",
+                  "pm.collectionVariables.set('qrToken', body.data.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Enter session as customer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"token\": \"{{qrToken}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/sessions/enter"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer QR entry succeeds', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Customer access token is returned', function () { pm.expect(body.data.accessToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('customerToken', body.data.accessToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get current customer session",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+            "url": "{{baseUrl}}/api/v1/sessions/current"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Current session request succeeds', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Session is active', function () { pm.expect(pm.response.json().data.status).to.eql('ACTIVE'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Place customer order",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"items\": [\n    {\n      \"menuId\": \"{{menuId}}\",\n      \"quantity\": 1\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/orders"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Order is created', function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Order has an ID and subtotal', function () { pm.expect(body.data.orderId).to.be.a('string'); pm.expect(body.data.subtotal).to.be.a('number'); });",
+                  "pm.collectionVariables.set('orderId', body.data.orderId);",
+                  "pm.collectionVariables.set('orderTotal', String(body.data.subtotal));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List customer orders",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+            "url": "{{baseUrl}}/api/v1/orders/mine"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer orders request succeeds', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Created order appears in the list', function () { const body = pm.response.json(); pm.expect(body.data.orders.some(function (order) { return order.id === pm.collectionVariables.get('orderId'); })).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Request bill",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"paymentMethod\": \"{{paymentMethod}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/sessions/current/bill-request",
+            "description": "Default CASH for a full staff-settled test. Set paymentMethod to E_WALLET or M_BANKING to test Snap initiation instead."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Bill request succeeds', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Session enters BILL_REQUESTED', function () { pm.expect(pm.response.json().data.status).to.eql('BILL_REQUESTED'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start Midtrans Snap (online methods only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/sessions/current/payment",
+            "description": "Skipped when paymentMethod=CASH. For online mode, requires MIDTRANS_SERVER_KEY in server/.env. This tests creation/redirect only; complete payment in Sandbox and let Midtrans call its public notification URL to test settlement."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('paymentMethod') === 'CASH') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Snap payment initiation succeeds', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Pending payment has a Midtrans redirect URL', function () { pm.expect(body.data.status).to.eql('PENDING'); pm.expect(body.data.redirectUrl).to.match(/^https:\\/\\//); });",
+                  "pm.collectionVariables.set('snapRedirectUrl', body.data.redirectUrl);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login as cashier",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{cashierEmail}}\",\n  \"password\": \"{{staffPassword}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Cashier login succeeds', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Logged-in user has cashier role', function () { pm.expect(body.data.user.role).to.eql('cashier'); });",
+                  "pm.collectionVariables.set('cashierToken', body.data.accessToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Close cash bill (cash only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{cashierToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"paymentMethod\": \"CASH\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/sessions/{{sessionId}}/close"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('paymentMethod') !== 'CASH') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Cash payment is confirmed', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Session closes and payment is recorded', function () { pm.expect(body.data.session.status).to.eql('CLOSED'); pm.expect(body.data.payment.status).to.eql('PAID'); pm.expect(body.data.payment.method).to.eql('CASH'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify closed session",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{cashierToken}}" }],
+            "url": "{{baseUrl}}/api/v1/sessions/{{sessionId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('paymentMethod') !== 'CASH') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Closed session is visible to cashier', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().data.status).to.eql('CLOSED'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Dashboard summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{cashierToken}}" }],
+            "url": "{{baseUrl}}/api/v1/dashboard/summary"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Dashboard summary succeeds', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Dashboard summary includes sales and active table count', function () { const data = pm.response.json().data; pm.expect(data).to.have.property('salesToday'); pm.expect(data).to.have.property('activeTables'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Dashboard sales for seven days",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{cashierToken}}" }],
+            "url": "{{baseUrl}}/api/v1/dashboard/sales?days=7"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Seven-day sales report succeeds', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Sales report returns an array', function () { pm.expect(pm.response.json().data).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Dashboard top menus",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{cashierToken}}" }],
+            "url": "{{baseUrl}}/api/v1/dashboard/top-menus?days=7&limit=5"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Top menus report succeeds', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Top menus report returns an array', function () { pm.expect(pm.response.json().data).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
