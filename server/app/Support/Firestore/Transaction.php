@@ -21,6 +21,11 @@ class Transaction
         return $this->client->get($collection, $id, $this->id);
     }
 
+    public function getMany(string $collection, array $ids): array
+    {
+        return $this->client->getMany($collection, $ids, $this->id);
+    }
+
     /** @return list<array> */
     public function query(Query $query): array
     {

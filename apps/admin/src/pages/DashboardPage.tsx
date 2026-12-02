@@ -8,6 +8,7 @@ import {
   formatRupiah,
   timeAgo,
   type Order,
+  serviceLabel,
   type OrderStatus,
   type SessionWithBill,
 } from '@honeycake/shared';
@@ -223,7 +224,7 @@ export function DashboardPage() {
             {queue.data?.items.map((o) => (
               <li key={o.id} className="flex items-center gap-3 py-3">
                 <span className="flex size-10 items-center justify-center rounded-xl bg-beige font-display font-semibold text-wood-dark">
-                  {o.tableNumber}
+                  {o.channel === 'TAKEAWAY' ? 'B' : o.tableNumber}
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-ink">
@@ -255,7 +256,7 @@ export function DashboardPage() {
                   <ReceiptText className="size-5" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-wood-deep">Meja {b.tableNumber}</p>
+                  <p className="text-sm font-semibold text-wood-deep">{serviceLabel(b)}</p>
                   <p className="text-xs text-ink-faint">
                     {b.paymentMethod && PAYMENT_METHOD_LABEL[b.paymentMethod]} · {b.billRequestedAt && timeAgo(b.billRequestedAt, now)}
                   </p>

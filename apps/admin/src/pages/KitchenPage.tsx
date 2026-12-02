@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChefHat, CookingPot, Hourglass, PackageCheck, Search, X } from 'lucide-react';
+import { ChefHat, CookingPot, Hourglass, Package, PackageCheck, Search, X } from 'lucide-react';
 import {
   ORDER_NEXT,
   ORDER_STATUS_LABEL,
   POLL_INTERVAL,
   errorMessage,
   formatTime,
+  serviceLabel,
   timeAgo,
   type Menu,
   type Order,
@@ -50,7 +51,7 @@ export function KitchenPage() {
   const advance = useMutation({
     mutationFn: ({ order, status }: { order: Order; status: OrderStatus }) => api.patch(`/orders/${order.id}/status`, { status }),
     onSuccess: (_, { order, status }) => {
-      toast.success(`Meja ${order.tableNumber}: ${ORDER_STATUS_LABEL[status]}`);
+      toast.success(`${serviceLabel(order)} · ${ORDER_STATUS_LABEL[status]}`);
       refresh();
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -133,10 +134,10 @@ export function KitchenPage() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3">
                           <span className="flex size-11 items-center justify-center rounded-xl bg-wood font-display text-lg font-semibold text-cream">
-                            {order.tableNumber}
+                            {order.channel === 'TAKEAWAY' ? <Package className="size-5" /> : order.tableNumber}
                           </span>
                           <div>
-                            <p className="text-sm font-semibold text-wood-deep">Meja {order.tableNumber}</p>
+                            <p className="text-sm font-semibold text-wood-deep">{serviceLabel(order)}</p>
                             <p className="text-xs text-ink-faint">
                               {formatTime(order.createdAt)} · {timeAgo(order.createdAt, now)}
                             </p>
@@ -151,7 +152,7 @@ export function KitchenPage() {
 
                       {waitingApproval && (
                         <p className="mt-3 rounded-lg bg-honey-soft px-3 py-2 text-xs text-wood-dark">
-                          Pesanan pertama meja ini — menunggu persetujuan pelayan.
+                          Menunggu persetujuan pelayan.
                         </p>
                       )}
 
@@ -174,7 +175,8 @@ export function KitchenPage() {
                               loading={advance.isPending && advance.variables?.order.id === order.id}
                               onClick={() => advance.mutate({ order, status: next })}
                             >
-                              {ACTION_LABEL[order.orderStatus]}
+                              {order.channel === 'TAKEAWAY' && order.orderStatus === 'READY' ? 'Sudah diambil' :
+                                order.channel === 'TAKEAWAY' && order.orderStatus === 'PREPARING' ? 'Siap diambil' : ACTION_LABEL[order.orderStatus]}
                             </Button>
                           )
                         )}
@@ -202,7 +204,7 @@ export function KitchenPage() {
       <ConfirmDialog
         open={!!cancelling}
         onClose={() => setCancelling(null)}
-        title={`Batalkan pesanan meja ${cancelling?.tableNumber ?? ''}?`}
+        title={cancelling ? `Batalkan pesanan ${serviceLabel(cancelling)}?` : 'Batalkan pesanan?'}
         description="Pesanan yang dibatalkan tidak dihitung dalam tagihan."
         confirmLabel="Batalkan pesanan"
         tone="danger"

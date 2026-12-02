@@ -45,7 +45,7 @@ export function useMenu(id: string | undefined) {
 }
 
 export interface MyOrders {
-  session: { id: string; tableNumber: number; status: CustomerSession['status']; paymentMethod: CustomerSession['paymentMethod'] };
+  session: Pick<CustomerSession, 'id' | 'tableNumber' | 'channel' | 'pickupCode' | 'status' | 'paymentMethod'>;
   orders: Order[];
   total: number;
 }

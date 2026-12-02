@@ -26,6 +26,7 @@ class TableSessionService
         private readonly OrderRepository $orders,
         private readonly DailyStatsRepository $stats,
         private readonly JwtService $jwt,
+        private readonly ShiftService $shifts,
     ) {}
 
     public static function hashToken(string $token): string
@@ -70,6 +71,7 @@ class TableSessionService
             }
 
             $session = $tx->create('table_sessions', [
+                'channel' => 'DINE_IN',
                 'tableId' => $table['id'],
                 'tableNumber' => $table['tableNumber'],
                 'tokenHash' => self::hashToken($token),
@@ -89,6 +91,28 @@ class TableSessionService
         });
 
         return ['session' => $session, 'token' => $token, 'qrUrl' => $this->qrUrl($token)];
+    }
+
+    public function createTakeaway(): array
+    {
+        $id = FirestoreClient::newId();
+        $now = CarbonImmutable::now();
+        $session = $this->sessions->create([
+            'channel' => 'TAKEAWAY',
+            'pickupCode' => strtoupper(substr($id, 0, 8)),
+            'tableId' => null,
+            'tableNumber' => null,
+            'status' => Status::SESSION_ACTIVE,
+            'paymentMethod' => null,
+            'requiresFirstOrderApproval' => true,
+            'createdBy' => null,
+            'expiresAt' => $now->addHours(config('honeycake.session.ttl_hours')),
+            'billRequestedAt' => null,
+            'createdAt' => $now,
+            'closedAt' => null,
+        ], $id);
+
+        return $this->customerAccess($session);
     }
 
     /** Membuat token QR baru untuk sesi berjalan (token lama tidak berlaku). */
@@ -115,7 +139,11 @@ class TableSessionService
             throw ApiException::invalidToken('QR Code tidak valid.');
         }
 
-        $session = $this->ensureUsable($session);
+        return $this->customerAccess($this->ensureUsable($session));
+    }
+
+    private function customerAccess(array $session): array
+    {
         $expiresAt = $session['expiresAt']->getTimestamp() + config('honeycake.jwt.customer_grace');
 
         return [
@@ -136,6 +164,9 @@ class TableSessionService
             throw ApiException::sessionExpired('Sesi meja sudah kedaluwarsa. Silakan hubungi pelayan.');
         }
 
+        if ($session['status'] === Status::SESSION_CLOSED && ! ($session['forceClosedBy'] ?? null)) {
+            throw new ApiException(410, 'SESSION_EXPIRED', 'Pembayaran sudah dikonfirmasi.', ['session' => ['paid']]);
+        }
         if (in_array($session['status'], [Status::SESSION_CLOSED, Status::SESSION_EXPIRED], true)) {
             throw ApiException::sessionExpired();
         }
@@ -152,9 +183,15 @@ class TableSessionService
             }
             $this->assertStatus($session, [Status::SESSION_ACTIVE], Status::SESSION_BILL_REQUESTED);
 
-            $orders = $this->orders->forSession($sessionId, $tx);
-            if (array_filter($orders, fn ($o) => $o['orderStatus'] !== Status::ORDER_CANCELLED) === []) {
+            $orders = array_filter(
+                $this->orders->forSession($sessionId, $tx),
+                fn ($order) => $order['orderStatus'] !== Status::ORDER_CANCELLED,
+            );
+            if ($orders === []) {
                 throw new ApiException(422, 'VALIDATION_ERROR', 'Belum ada pesanan untuk ditagih.');
+            }
+            if (($session['channel'] ?? null) === 'TAKEAWAY' && array_filter($orders, fn ($order) => $order['needsApproval'] ?? false)) {
+                throw new ApiException(409, 'ORDER_APPROVAL_REQUIRED', 'Tunggu staf menyetujui pesanan bungkus sebelum meminta tagihan.');
             }
 
             $changes = [
@@ -184,34 +221,38 @@ class TableSessionService
 
     public function reopen(string $sessionId): array
     {
-        $session = $this->sessions->findOrFail($sessionId, message: 'Sesi tidak ditemukan.');
-        $this->assertStatus($session, [Status::SESSION_BILL_REQUESTED], Status::SESSION_ACTIVE);
+        return $this->db->transaction(function (Transaction $tx) use ($sessionId) {
+            $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
+            $this->assertStatus($session, [Status::SESSION_BILL_REQUESTED], Status::SESSION_ACTIVE);
+            $changes = ['status' => Status::SESSION_ACTIVE, 'paymentMethod' => null, 'billRequestedAt' => null];
+            $now = CarbonImmutable::now();
+            if ($this->isOverdue($session, $now)) {
+                $changes['expiresAt'] = $now->addHours(config('honeycake.session.extend_hours'));
+            }
+            $tx->update('table_sessions', $sessionId, $changes);
 
-        $changes = ['status' => Status::SESSION_ACTIVE, 'paymentMethod' => null, 'billRequestedAt' => null];
-        // Pastikan sesi yang dibuka kembali tidak langsung kedaluwarsa.
-        if ($this->isOverdue($session, CarbonImmutable::now())) {
-            $changes['expiresAt'] = CarbonImmutable::now()->addHours(config('honeycake.session.extend_hours'));
-        }
-        $this->sessions->update($sessionId, $changes);
-
-        return array_merge($session, $changes);
+            return array_merge($session, $changes);
+        });
     }
 
     /**
      * Konfirmasi pembayaran & tutup sesi (FR-011). Satu transaksi:
      * buat payments, tambah daily_stats, sesi CLOSED, kosongkan meja.
      */
-    public function close(string $sessionId, string $staffId, ?string $method = null): array
+    public function close(string $sessionId, string $staffId, ?string $method = null, ?string $expectedShiftId = null, ?int $expectedTotal = null): array
     {
-        return $this->db->transaction(function (Transaction $tx) use ($sessionId, $staffId, $method) {
+        return $this->db->transaction(function (Transaction $tx) use ($sessionId, $staffId, $method, $expectedShiftId, $expectedTotal) {
             $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
             $this->assertStatus($session, [Status::SESSION_BILL_REQUESTED], Status::SESSION_CLOSED);
 
             $orders = $this->orders->forSession($sessionId, $tx);
-            $table = $this->tables->find($session['tableId'], $tx);
+            $table = $this->sessionTable($session, $tx);
             $now = CarbonImmutable::now();
             $method ??= $session['paymentMethod'] ?? 'CASH';
             $total = OrderRepository::billTotal($orders);
+            if ($expectedTotal !== null && $total !== $expectedTotal) {
+                throw new ApiException(409, 'BILL_CHANGED', 'Total tagihan berubah. Periksa ulang sebelum mengonfirmasi pembayaran.');
+            }
 
             $itemCounts = [];
             foreach ($orders as $order) {
@@ -223,8 +264,16 @@ class TableSessionService
                 }
             }
 
+            if ($itemCounts === []) {
+                throw ApiException::validation('Tidak ada pesanan yang bisa dibayar.');
+            }
+
+            $shiftId = $this->shifts->recordPayment($tx, $staffId, $method, $total, $expectedShiftId);
             $payment = $tx->create('payments', [
                 'sessionId' => $sessionId,
+                'shiftId' => $shiftId,
+                'channel' => $session['channel'] ?? 'DINE_IN',
+                'pickupCode' => $session['pickupCode'] ?? null,
                 'tableNumber' => $session['tableNumber'],
                 'method' => $method,
                 'totalAmount' => $total,
@@ -235,7 +284,7 @@ class TableSessionService
 
             $this->stats->record($tx, $now->format('Y-m-d'), $total, $itemCounts);
 
-            $changes = ['status' => Status::SESSION_CLOSED, 'paymentMethod' => $method, 'closedAt' => $now];
+            $changes = ['status' => Status::SESSION_CLOSED, 'paymentMethod' => $method, 'closedAt' => $now, 'paymentId' => $payment['id']];
             $tx->update('table_sessions', $sessionId, $changes);
 
             if ($table && $table['currentSessionId'] === $sessionId) {
@@ -252,7 +301,7 @@ class TableSessionService
         return $this->db->transaction(function (Transaction $tx) use ($sessionId, $staffId) {
             $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
             $this->assertStatus($session, [Status::SESSION_ACTIVE, Status::SESSION_BILL_REQUESTED], Status::SESSION_CLOSED);
-            $table = $this->tables->find($session['tableId'], $tx);
+            $table = $this->sessionTable($session, $tx);
 
             $changes = ['status' => Status::SESSION_CLOSED, 'closedAt' => CarbonImmutable::now(), 'forceClosedBy' => $staffId];
             $tx->update('table_sessions', $sessionId, $changes);
@@ -271,7 +320,7 @@ class TableSessionService
             if (! $fresh || $fresh['status'] !== Status::SESSION_ACTIVE) {
                 return;
             }
-            $table = $this->tables->find($fresh['tableId'], $tx);
+            $table = $this->sessionTable($fresh, $tx);
 
             $tx->update('table_sessions', $fresh['id'], ['status' => Status::SESSION_EXPIRED, 'closedAt' => CarbonImmutable::now()]);
             if ($table && $table['currentSessionId'] === $fresh['id']) {
@@ -294,6 +343,11 @@ class TableSessionService
     private function isOverdue(array $session, CarbonImmutable $now): bool
     {
         return $session['expiresAt'] instanceof \DateTimeInterface && $session['expiresAt'] <= $now;
+    }
+
+    private function sessionTable(array $session, Transaction $tx): ?array
+    {
+        return $session['tableId'] ? $this->tables->find($session['tableId'], $tx) : null;
     }
 
     private function assertStatus(array $session, array $allowed, string $target): void

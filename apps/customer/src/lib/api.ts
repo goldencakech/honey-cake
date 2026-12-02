@@ -8,11 +8,10 @@ export const api = createApiClient({
   getToken: () => useSessionStore.getState().token,
   onAuthError: (error) => {
     // Token customer tidak sah / sesi ditutup: akses pesan dicabut.
-    const { token, session, end } = useSessionStore.getState();
+    const { token, end } = useSessionStore.getState();
     if (!token) return;
     if (error.code === 'SESSION_EXPIRED') {
-      // Sesi yang sudah meminta tagihan lalu berakhir = dibayar & ditutup kasir.
-      end(session?.status === 'BILL_REQUESTED' ? 'closed' : 'expired');
+      end(error.details.session?.includes('paid') ? 'closed' : 'expired');
     } else {
       end('invalid');
     }

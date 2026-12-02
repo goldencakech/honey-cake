@@ -3,10 +3,12 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\DeliverySalesController;
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\MenuController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\SessionController;
+use App\Http\Controllers\Api\ShiftController;
 use App\Http\Controllers\Api\TableController;
 use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
@@ -37,6 +39,7 @@ Route::prefix('v1')->group(function () {
 
     // ---- Pelanggan (QR -> JWT customer) ------------------------------------
     Route::post('sessions/enter', [SessionController::class, 'enter'])->middleware('throttle:enter');
+    Route::post('sessions/takeaway', [SessionController::class, 'takeaway'])->middleware('throttle:takeaway');
 
     Route::middleware(['jwt:customer', 'throttle:customer'])->group(function () {
         Route::get('sessions/current', [SessionController::class, 'current']);
@@ -94,10 +97,17 @@ Route::prefix('v1')->group(function () {
 
         // Dashboard & laporan
         Route::middleware('role:cashier')->group(function () {
+            Route::get('shifts', [ShiftController::class, 'index']);
+            Route::get('shifts/current', [ShiftController::class, 'current']);
+            Route::get('shifts/{id}', [ShiftController::class, 'show']);
+            Route::post('shifts', [ShiftController::class, 'open']);
+            Route::post('shifts/{id}/expenses', [ShiftController::class, 'expense']);
+            Route::post('shifts/{id}/close', [ShiftController::class, 'close']);
             Route::get('dashboard/summary', [DashboardController::class, 'summary']);
             Route::get('dashboard/sales', [DashboardController::class, 'sales']);
             Route::get('dashboard/top-menus', [DashboardController::class, 'topMenus']);
         });
         Route::get('reports/daily', [DashboardController::class, 'daily'])->middleware('role:admin');
+        Route::post('reports/delivery/import', [DeliverySalesController::class, 'import'])->middleware('role:admin');
     });
 });

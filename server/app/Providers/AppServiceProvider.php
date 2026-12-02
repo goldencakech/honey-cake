@@ -27,6 +27,8 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('enter', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
 
+        RateLimiter::for('takeaway', fn (Request $request) => Limit::perMinute(5)->by($request->ip()));
+
         // Rate limit per sesi meja (mitigasi QR difoto & dipakai dari luar).
         RateLimiter::for('customer', fn (Request $request) => Limit::perMinute(120)
             ->by('session:'.($request->attributes->get('auth')?->sessionId ?? $request->ip())));

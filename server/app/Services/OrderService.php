@@ -7,6 +7,8 @@ use App\Repositories\MenuRepository;
 use App\Repositories\OrderRepository;
 use App\Repositories\SessionRepository;
 use App\Support\AuthContext;
+use App\Support\Firestore\FirestoreClient;
+use App\Support\Firestore\Transaction;
 use App\Support\Status;
 use Carbon\CarbonImmutable;
 
@@ -16,6 +18,7 @@ class OrderService
         private readonly OrderRepository $orders,
         private readonly MenuRepository $menus,
         private readonly SessionRepository $sessions,
+        private readonly FirestoreClient $db,
     ) {}
 
     /**
@@ -25,12 +28,7 @@ class OrderService
      */
     public function place(array $session, array $items): array
     {
-        if ($session['status'] === Status::SESSION_BILL_REQUESTED) {
-            throw new ApiException(403, 'SESSION_LOCKED', 'Sesi sudah meminta tagihan. Hubungi staff untuk menambah pesanan.');
-        }
-        if ($session['status'] !== Status::SESSION_ACTIVE) {
-            throw ApiException::sessionExpired();
-        }
+        $this->assertOrderable($session);
 
         $menus = $this->menus->findMany(array_column($items, 'menuId'));
         $orderItems = [];
@@ -65,21 +63,41 @@ class OrderService
             ];
         }
 
-        $needsApproval = (bool) ($session['requiresFirstOrderApproval'] ?? false)
-            && $this->orders->countForSession($session['id']) === 0;
-        $now = CarbonImmutable::now();
+        return $this->db->transaction(function (Transaction $tx) use ($session, $orderItems, $subtotal) {
+            $session = $this->sessions->findOrFail($session['id'], $tx);
+            $this->assertOrderable($session);
+            $channel = $session['channel'] ?? 'DINE_IN';
+            $needsApproval = $channel === 'TAKEAWAY' || (
+                ($session['requiresFirstOrderApproval'] ?? false)
+                && ! $this->orders->forSession($session['id'], $tx)
+            );
+            $now = CarbonImmutable::now();
+            $tx->update('table_sessions', $session['id'], ['lastOrderAt' => $now]);
 
-        return $this->orders->create([
-            'sessionId' => $session['id'],
-            'tableNumber' => $session['tableNumber'],
-            'orderItems' => $orderItems,
-            'subtotal' => $subtotal,
-            'orderStatus' => Status::ORDER_PENDING,
-            'needsApproval' => $needsApproval,
-            'statusHistory' => [['status' => Status::ORDER_PENDING, 'at' => $now, 'by' => null]],
-            'createdAt' => $now,
-            'updatedAt' => $now,
-        ]);
+            return $tx->create('orders', [
+                'sessionId' => $session['id'],
+                'channel' => $channel,
+                'pickupCode' => $session['pickupCode'] ?? null,
+                'tableNumber' => $session['tableNumber'],
+                'orderItems' => $orderItems,
+                'subtotal' => $subtotal,
+                'orderStatus' => Status::ORDER_PENDING,
+                'needsApproval' => $needsApproval,
+                'statusHistory' => [['status' => Status::ORDER_PENDING, 'at' => $now, 'by' => null]],
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ]);
+        });
+    }
+
+    private function assertOrderable(array $session): void
+    {
+        if ($session['status'] === Status::SESSION_BILL_REQUESTED) {
+            throw new ApiException(403, 'SESSION_LOCKED', 'Sesi sudah meminta tagihan. Hubungi staf untuk menambah pesanan.');
+        }
+        if ($session['status'] !== Status::SESSION_ACTIVE || $session['expiresAt'] <= CarbonImmutable::now()) {
+            throw ApiException::sessionExpired();
+        }
     }
 
     /** @return list<array{name: string, label: string, extraPrice: int}> */
@@ -129,6 +147,8 @@ class OrderService
             'session' => [
                 'id' => $session['id'],
                 'tableNumber' => $session['tableNumber'],
+                'channel' => $session['channel'] ?? 'DINE_IN',
+                'pickupCode' => $session['pickupCode'] ?? null,
                 'status' => $session['status'],
                 'paymentMethod' => $session['paymentMethod'] ?? null,
             ],
@@ -139,38 +159,48 @@ class OrderService
 
     public function changeStatus(string $orderId, string $status, AuthContext $auth): array
     {
-        $order = $this->orders->findOrFail($orderId, message: 'Pesanan tidak ditemukan.');
+        return $this->db->transaction(function (Transaction $tx) use ($orderId, $status, $auth) {
+            $order = $this->orders->findOrFail($orderId, $tx, 'Pesanan tidak ditemukan.');
+            if (! Status::canTransitionOrder($order['orderStatus'], $status)) {
+                throw ApiException::invalidTransition($order['orderStatus'], $status);
+            }
 
-        if (! Status::canTransitionOrder($order['orderStatus'], $status)) {
-            throw ApiException::invalidTransition($order['orderStatus'], $status);
-        }
+            if (($order['needsApproval'] ?? false) && $status !== Status::ORDER_CANCELLED) {
+                throw new ApiException(409, 'INVALID_TRANSITION', 'Pesanan ini menunggu persetujuan staf.');
+            }
+            if ($status === Status::ORDER_CANCELLED) {
+                $session = $this->sessions->findOrFail($order['sessionId'], $tx);
+                $paid = $session['status'] === Status::SESSION_CLOSED && ! ($session['forceClosedBy'] ?? null);
+                if ($paid) {
+                    throw new ApiException(409, 'ORDER_ALREADY_PAID', 'Pesanan yang sudah dibayar tidak bisa dibatalkan.');
+                }
+            }
 
-        if (($order['needsApproval'] ?? false) && $status !== Status::ORDER_CANCELLED) {
-            throw new ApiException(409, 'INVALID_TRANSITION', 'Pesanan pertama meja ini menunggu persetujuan Waiter.');
-        }
+            $now = CarbonImmutable::now();
+            $history = $order['statusHistory'] ?? [];
+            $history[] = ['status' => $status, 'at' => $now, 'by' => $auth->userId];
 
-        $now = CarbonImmutable::now();
-        $history = $order['statusHistory'] ?? [];
-        $history[] = ['status' => $status, 'at' => $now, 'by' => $auth->userId];
+            $changes = ['orderStatus' => $status, 'statusHistory' => $history, 'updatedAt' => $now];
+            $tx->update('orders', $orderId, $changes);
 
-        $changes = ['orderStatus' => $status, 'statusHistory' => $history, 'updatedAt' => $now];
-        $this->orders->update($orderId, $changes);
-
-        return array_merge($order, $changes);
+            return array_merge($order, $changes);
+        });
     }
 
     /** Persetujuan Waiter untuk pesanan pertama (mitigasi penyalahgunaan QR). */
     public function approve(string $orderId): array
     {
-        $order = $this->orders->findOrFail($orderId, message: 'Pesanan tidak ditemukan.');
-        if (! ($order['needsApproval'] ?? false)) {
-            throw new ApiException(409, 'INVALID_TRANSITION', 'Pesanan ini tidak memerlukan persetujuan.');
-        }
+        return $this->db->transaction(function (Transaction $tx) use ($orderId) {
+            $order = $this->orders->findOrFail($orderId, $tx, 'Pesanan tidak ditemukan.');
+            if (! ($order['needsApproval'] ?? false) || $order['orderStatus'] !== Status::ORDER_PENDING) {
+                throw new ApiException(409, 'INVALID_TRANSITION', 'Pesanan ini tidak memerlukan persetujuan.');
+            }
 
-        $changes = ['needsApproval' => false, 'updatedAt' => CarbonImmutable::now()];
-        $this->orders->update($orderId, $changes);
+            $changes = ['needsApproval' => false, 'updatedAt' => CarbonImmutable::now()];
+            $tx->update('orders', $orderId, $changes);
 
-        return array_merge($order, $changes);
+            return array_merge($order, $changes);
+        });
     }
 
     /**

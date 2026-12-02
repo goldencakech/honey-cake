@@ -11,6 +11,8 @@ class CloseSessionRequest extends ApiRequest
     {
         return [
             'paymentMethod' => ['sometimes', Rule::in(Status::PAYMENT_METHODS)],
+            'shiftId' => ['sometimes', 'string', 'max:64'],
+            'expectedTotal' => ['sometimes', 'integer', 'min:0'],
         ];
     }
 }

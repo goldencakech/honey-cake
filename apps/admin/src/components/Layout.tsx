@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
   ChefHat,
+  Clock,
   FileText,
   LayoutGrid,
   LogOut,
@@ -23,6 +24,7 @@ export const NAV: { to: string; label: string; icon: typeof BarChart3; roles: Ro
   { to: '/tables', label: 'Meja & QR', icon: LayoutGrid, roles: ['waiter'] },
   { to: '/kitchen', label: 'Papan Dapur', icon: ChefHat, roles: ['kitchen', 'waiter'] },
   { to: '/cashier', label: 'Kasir', icon: ReceiptText, roles: ['cashier'] },
+  { to: '/shifts', label: 'Shift Kasir', icon: Clock, roles: ['cashier'] },
   { to: '/menus', label: 'Menu', icon: UtensilsCrossed, roles: [] },
   { to: '/users', label: 'Akun Staff', icon: UsersRound, roles: [] },
   { to: '/reports', label: 'Laporan', icon: FileText, roles: [] },

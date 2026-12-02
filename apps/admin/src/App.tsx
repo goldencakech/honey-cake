@@ -16,6 +16,7 @@ const DashboardPage = page(() => import('./pages/DashboardPage'), 'DashboardPage
 const KitchenPage = page(() => import('./pages/KitchenPage'), 'KitchenPage');
 const MenusPage = page(() => import('./pages/MenusPage'), 'MenusPage');
 const ReportsPage = page(() => import('./pages/ReportsPage'), 'ReportsPage');
+const ShiftsPage = page(() => import('./pages/ShiftsPage'), 'ShiftsPage');
 const TablesPage = page(() => import('./pages/TablesPage'), 'TablesPage');
 const UsersPage = page(() => import('./pages/UsersPage'), 'UsersPage');
 
@@ -42,6 +43,7 @@ export function App() {
           <Route path="/tables" element={<RequireRole roles={['waiter']}><TablesPage /></RequireRole>} />
           <Route path="/kitchen" element={<RequireRole roles={['kitchen', 'waiter']}><KitchenPage /></RequireRole>} />
           <Route path="/cashier" element={<RequireRole roles={['cashier']}><CashierPage /></RequireRole>} />
+          <Route path="/shifts" element={<RequireRole roles={['cashier']}><ShiftsPage /></RequireRole>} />
           <Route path="/menus" element={<RequireRole roles={[]}><MenusPage /></RequireRole>} />
           <Route path="/users" element={<RequireRole roles={[]}><UsersPage /></RequireRole>} />
           <Route path="/reports" element={<RequireRole roles={[]}><ReportsPage /></RequireRole>} />

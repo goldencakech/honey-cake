@@ -1,3 +1,5 @@
+import type { ServiceLocation } from './types';
+
 const rupiah = new Intl.NumberFormat('id-ID', {
   style: 'currency',
   currency: 'IDR',
@@ -7,6 +9,10 @@ const rupiah = new Intl.NumberFormat('id-ID', {
 export function formatRupiah(value: number): string {
   // Intl memakai spasi tak-putus antara "Rp" dan angka sehingga harga tidak terpotong baris.
   return rupiah.format(value);
+}
+
+export function serviceLabel(location: ServiceLocation): string {
+  return location.channel === 'TAKEAWAY' ? `Bungkus · ${location.pickupCode}` : `Meja ${location.tableNumber}`;
 }
 
 export function formatTime(iso: string | null | undefined): string {

@@ -19,6 +19,7 @@ class DashboardService
         private readonly SessionRepository $sessions,
         private readonly PaymentRepository $payments,
         private readonly MenuRepository $menus,
+        private readonly DeliverySalesService $deliverySales,
     ) {}
 
     public function summary(): array
@@ -37,9 +38,10 @@ class DashboardService
             'salesToday' => (int) ($stats['totalSales'] ?? 0),
             'paidSessionsToday' => (int) ($stats['paidSessions'] ?? 0),
             'ordersToday' => count($todayOrders),
-            'activeTables' => $this->sessions->count(
-                $this->sessions->query()->where('status', 'in', [Status::SESSION_ACTIVE, Status::SESSION_BILL_REQUESTED])
-            ),
+            'activeTables' => count(array_filter(
+                $this->sessions->get($this->sessions->query()->where('status', 'in', [Status::SESSION_ACTIVE, Status::SESSION_BILL_REQUESTED])),
+                fn ($session) => $session['tableId'] !== null,
+            )),
             'pendingOrders' => $this->orders->count($this->orders->query()->where('orderStatus', '==', Status::ORDER_PENDING)),
             'billRequests' => $this->sessions->count(
                 $this->sessions->query()->where('status', '==', Status::SESSION_BILL_REQUESTED)
@@ -116,6 +118,7 @@ class DashboardService
                 'price' => (int) ($menus[$menuId]['price'] ?? 0),
             ], array_keys($itemCounts), array_values($itemCounts)),
             'payments' => $payments,
+            'delivery' => $this->deliverySales->daily($start->format('Y-m-d')),
         ];
     }
 

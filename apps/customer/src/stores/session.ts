@@ -8,6 +8,7 @@ interface SessionState {
   token: string | null;
   session: CustomerSession | null;
   endReason: EndReason;
+  lastPickupCode: string | null;
   setAuth: (token: string, session: CustomerSession) => void;
   setSession: (session: CustomerSession) => void;
   end: (reason: Exclude<EndReason, null>) => void;
@@ -23,9 +24,15 @@ export const useSessionStore = create<SessionState>()(
       token: null,
       session: null,
       endReason: null,
-      setAuth: (token, session) => set({ token, session, endReason: null }),
+      lastPickupCode: null,
+      setAuth: (token, session) => set({ token, session, endReason: null, lastPickupCode: null }),
       setSession: (session) => set({ session }),
-      end: (reason) => set({ token: null, session: null, endReason: reason }),
+      end: (reason) => set((state) => ({
+        token: null,
+        session: null,
+        endReason: reason,
+        lastPickupCode: reason === 'closed' ? state.session?.pickupCode ?? null : null,
+      })),
     }),
     {
       name: 'honeycake-customer',

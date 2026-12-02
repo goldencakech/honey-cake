@@ -7,6 +7,7 @@ import {
   PAYMENT_METHOD_LABEL,
   errorMessage,
   formatRupiah,
+  serviceLabel,
   type CustomerSession,
   type PaymentMethod,
 } from '@honeycake/shared';
@@ -73,7 +74,7 @@ export function BillPage() {
 
   return (
     <div className="pb-28">
-      <PageTitle title="Tagihan" subtitle={`Meja ${session.tableNumber}`} />
+      <PageTitle title="Tagihan" subtitle={serviceLabel(session)} />
 
       {/* Struk */}
       <section className="mx-5 rounded-2xl border border-sand/60 bg-paper shadow-soft">
@@ -197,7 +198,7 @@ function PaymentInstructions({ session, total }: { session: CustomerSession; tot
           <div className="mt-4 flex flex-col items-center gap-3 rounded-xl bg-cream px-4 py-5">
             <div className="rounded-xl bg-white p-3 shadow-soft">
               <QRCodeSVG
-                value={`QRIS|${info.merchant}|${info.nmid}|MEJA-${session.tableNumber}|${total}`}
+                value={`QRIS|${info.merchant}|${info.nmid}|${session.pickupCode ?? `MEJA-${session.tableNumber}`}|${total}`}
                 size={168}
                 fgColor="#35251b"
                 level="M"

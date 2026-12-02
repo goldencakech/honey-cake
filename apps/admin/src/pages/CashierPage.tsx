@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Banknote, CheckCircle2, Landmark, ReceiptText, RotateCcw, Smartphone } from 'lucide-react';
+import { AlertTriangle, Banknote, CheckCircle2, Landmark, Package, ReceiptText, RotateCcw, Smartphone } from 'lucide-react';
 import {
   PAYMENT_METHOD_LABEL,
   POLL_INTERVAL,
   errorMessage,
   formatRupiah,
   formatTime,
+  serviceLabel,
   timeAgo,
+  type CashierShift,
   type PaymentMethod,
   type SessionWithBill,
 } from '@honeycake/shared';
@@ -17,6 +20,7 @@ import { OrderItems } from '../components/OrderItems';
 import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useNow } from '../lib/useNow';
+import { useAuthStore } from '../stores/auth';
 
 const METHOD_ICON: Record<PaymentMethod, typeof Landmark> = {
   M_BANKING: Landmark,
@@ -24,18 +28,29 @@ const METHOD_ICON: Record<PaymentMethod, typeof Landmark> = {
   CASH: Banknote,
 };
 
+type PaymentConfirmation = { bill: SessionWithBill; method: PaymentMethod; shiftId: string };
+
 export function CashierPage() {
   const now = useNow();
+  const userId = useAuthStore((state) => state.user?.id);
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod>('CASH');
-  const [confirm, setConfirm] = useState<'close' | 'reopen' | null>(null);
+  const [payment, setPayment] = useState<PaymentConfirmation | null>(null);
+  const [reopening, setReopening] = useState<SessionWithBill | null>(null);
 
   const bills = useQuery({
     queryKey: ['sessions', 'bills'],
     queryFn: () => api.page<SessionWithBill>('/sessions', { status: 'BILL_REQUESTED', withOrders: 1, limit: 50 }),
     refetchInterval: POLL_INTERVAL,
   });
+  const shift = useQuery({
+    queryKey: ['shifts', 'current'],
+    queryFn: () => api.get<CashierShift | null>('/shifts/current'),
+    refetchInterval: POLL_INTERVAL,
+  });
+  const activeShift = shift.data;
+  const ownsShift = !!activeShift && activeShift.openedBy === userId;
 
   const list = useMemo(
     () =>
@@ -52,20 +67,28 @@ export function CashierPage() {
 
   const done = (message: string) => {
     toast.success(message);
-    setConfirm(null);
+    setPayment(null);
+    setReopening(null);
     setSelectedId(null);
     queryClient.invalidateQueries({ queryKey: ['sessions'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    queryClient.invalidateQueries({ queryKey: ['shifts'] });
   };
 
   const close = useMutation({
-    mutationFn: () => api.post(`/sessions/${selected!.id}/close`, { paymentMethod: method }),
-    onSuccess: () => done(`Pembayaran meja ${selected!.tableNumber} dikonfirmasi. Sesi ditutup.`),
-    onError: (e) => toast.error(errorMessage(e)),
+    mutationFn: ({ bill, method, shiftId }: PaymentConfirmation) =>
+      api.post(`/sessions/${bill.id}/close`, { paymentMethod: method, shiftId, expectedTotal: bill.total }),
+    onSuccess: (_, { bill }) => done(`Pembayaran dikonfirmasi · ${serviceLabel(bill)}.`),
+    onError: (e) => {
+      toast.error(errorMessage(e));
+      setPayment(null);
+      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['shifts', 'current'] });
+    },
   });
   const reopen = useMutation({
-    mutationFn: () => api.post(`/sessions/${selected!.id}/reopen`),
-    onSuccess: () => done(`Sesi meja ${selected!.tableNumber} dibuka kembali.`),
+    mutationFn: (bill: SessionWithBill) => api.post(`/sessions/${bill.id}/reopen`),
+    onSuccess: (_, bill) => done(`Sesi dibuka kembali · ${serviceLabel(bill)}.`),
     onError: (e) => toast.error(errorMessage(e)),
   });
 
@@ -73,7 +96,15 @@ export function CashierPage() {
 
   return (
     <>
-      <PageHeader title="Kasir" description="Verifikasi pembayaran dan tutup sesi meja." />
+      <PageHeader title="Kasir" description="Verifikasi pembayaran makan di tempat dan pesanan bungkus." />
+      {!ownsShift && !shift.isLoading && (
+        <Card className="mb-5 p-4 text-sm">
+          {shift.isError ? errorMessage(shift.error) : activeShift ?
+            `Shift aktif dimiliki ${activeShift.openedByName}. Lakukan serah terima sebelum menerima pembayaran.` :
+            'Buka shift sebelum mengonfirmasi pembayaran.'}{' '}
+          <Link className="font-semibold text-wood underline" to="/shifts">Buka Shift Kasir</Link>
+        </Card>
+      )}
 
       {list.length === 0 ? (
         <Card>
@@ -104,9 +135,10 @@ export function CashierPage() {
                       active ? 'bg-wood text-cream' : 'bg-beige text-wood-dark',
                     )}
                   >
-                    {s.tableNumber}
+                    {s.channel === 'TAKEAWAY' ? <Package className="size-5" /> : s.tableNumber}
                   </span>
                   <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-ink-soft">{serviceLabel(s)}</p>
                     <p className="font-semibold text-wood-deep">{formatRupiah(s.total)}</p>
                     <p className="flex items-center gap-1.5 text-xs text-ink-soft">
                       <Icon className="size-3.5" />
@@ -130,7 +162,7 @@ export function CashierPage() {
             <Card className="overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-beige bg-cream/60 px-6 py-5">
                 <div>
-                  <h2 className="text-2xl font-semibold">Meja {selected.tableNumber}</h2>
+                  <h2 className="text-2xl font-semibold">{serviceLabel(selected)}</h2>
                   <p className="text-sm text-ink-soft">
                     Tagihan diminta {formatTime(selected.billRequestedAt)} · {selected.orders.length} pesanan
                   </p>
@@ -144,7 +176,7 @@ export function CashierPage() {
               {selected.undeliveredCount > 0 && (
                 <div className="flex items-center gap-3 border-b border-terracotta/15 bg-terracotta-soft/70 px-6 py-3 text-sm text-terracotta">
                   <AlertTriangle className="size-4 shrink-0" />
-                  {selected.undeliveredCount} pesanan belum diantar. Pastikan pesanan selesai atau dibatalkan sebelum menutup sesi.
+                  {selected.undeliveredCount} pesanan belum diserahkan. Periksa pesanan sebelum menutup sesi.
                 </div>
               )}
 
@@ -186,10 +218,11 @@ export function CashierPage() {
                       })}
                     </div>
                   </div>
-                  <Button size="lg" variant="olive" block icon={<CheckCircle2 className="size-5" />} onClick={() => setConfirm('close')}>
+                  <Button size="lg" variant="olive" block disabled={!ownsShift} icon={<CheckCircle2 className="size-5" />}
+                    onClick={() => activeShift && setPayment({ bill: selected, method, shiftId: activeShift.id })}>
                     Konfirmasi & Tutup
                   </Button>
-                  <Button variant="secondary" block icon={<RotateCcw className="size-4" />} onClick={() => setConfirm('reopen')}>
+                  <Button variant="secondary" block icon={<RotateCcw className="size-4" />} onClick={() => setReopening(selected)}>
                     Buka kembali sesi
                   </Button>
                   <p className="text-xs leading-relaxed text-ink-faint">
@@ -203,23 +236,23 @@ export function CashierPage() {
       )}
 
       <ConfirmDialog
-        open={confirm === 'close'}
-        onClose={() => setConfirm(null)}
-        title={`Konfirmasi pembayaran meja ${selected?.tableNumber ?? ''}`}
-        description={`${formatRupiah(selected?.total ?? 0)} via ${PAYMENT_METHOD_LABEL[method]}. Sesi akan ditutup dan QR tidak berlaku lagi.`}
+        open={!!payment}
+        onClose={() => setPayment(null)}
+        title={payment ? `Konfirmasi pembayaran · ${serviceLabel(payment.bill)}` : 'Konfirmasi pembayaran'}
+        description={payment ? `${formatRupiah(payment.bill.total)} via ${PAYMENT_METHOD_LABEL[payment.method]}. Pembayaran masuk ke shift yang dipilih.` : undefined}
         confirmLabel="Konfirmasi & Tutup"
         tone="olive"
         loading={close.isPending}
-        onConfirm={() => close.mutate()}
+        onConfirm={() => payment && close.mutate(payment)}
       />
       <ConfirmDialog
-        open={confirm === 'reopen'}
-        onClose={() => setConfirm(null)}
+        open={!!reopening}
+        onClose={() => setReopening(null)}
         title="Buka kembali sesi?"
         description="Pelanggan dapat memesan lagi. Gunakan bila pelanggan salah tekan atau ingin menambah pesanan."
         confirmLabel="Buka kembali"
         loading={reopen.isPending}
-        onConfirm={() => reopen.mutate()}
+        onConfirm={() => reopening && reopen.mutate(reopening)}
       />
     </>
   );

@@ -11,7 +11,7 @@ export function MenuPage() {
   const [categoryId, setCategoryId] = useState<string>('');
   const [availableOnly, setAvailableOnly] = useState(false);
   const q = useDebounced(search.trim());
-  const tableNumber = useSessionStore((s) => s.session?.tableNumber);
+  const session = useSessionStore((s) => s.session);
 
   const categories = useCategories();
   const menus = useMenus({ q: q || undefined, categoryId: categoryId || undefined, isAvailable: availableOnly ? true : undefined });
@@ -33,7 +33,9 @@ export function MenuPage() {
   return (
     <div>
       <section className="px-5 pb-2 pt-6">
-        <p className="text-sm text-ink-soft">Selamat datang di meja {tableNumber} 👋</p>
+        <p className="text-sm text-ink-soft">
+          {session?.channel === 'TAKEAWAY' ? 'Pilih menu untuk dibungkus' : `Selamat datang di meja ${session?.tableNumber} 👋`}
+        </p>
         <h1 className="mt-1 text-[1.7rem] font-semibold leading-tight">Mau menikmati apa hari ini?</h1>
       </section>
 

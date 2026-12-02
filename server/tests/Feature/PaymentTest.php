@@ -30,11 +30,18 @@ class PaymentTest extends FeatureTestCase
         $this->as($cashier['token'])->getJson('/api/v1/sessions?status=BILL_REQUESTED&withOrders=1')
             ->assertOk()->assertJsonPath('data.0.total', 90000)->assertJsonPath('data.0.undeliveredCount', 1);
 
+        $this->assertError($this->as($cashier['token'])->postJson("/api/v1/sessions/{$session['sessionId']}/close"), 409, 'SHIFT_REQUIRED');
+        $shiftId = $this->as($cashier['token'])->postJson('/api/v1/shifts', ['period' => 'MORNING', 'openingCash' => 100000])
+            ->assertCreated()->json('data.id');
+
         $this->as($cashier['token'])->postJson("/api/v1/sessions/{$session['sessionId']}/close")
             ->assertOk()
             ->assertJsonPath('data.session.status', 'CLOSED')
             ->assertJsonPath('data.payment.totalAmount', 90000)
-            ->assertJsonPath('data.payment.method', 'E_WALLET');
+            ->assertJsonPath('data.payment.method', 'E_WALLET')
+            ->assertJsonPath('data.payment.shiftId', $shiftId);
+        $this->as($cashier['token'])->getJson('/api/v1/shifts/current')->assertOk()
+            ->assertJsonPath('data.sales.E_WALLET', 90000)->assertJsonPath('data.expectedCash', 100000);
 
         $payments = $this->app->make(PaymentRepository::class)->paidBetween(today(), today()->addDay());
         $this->assertCount(1, $payments);

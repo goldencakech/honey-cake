@@ -2,6 +2,13 @@ export type Role = 'admin' | 'waiter' | 'cashier' | 'kitchen';
 export type SessionStatus = 'ACTIVE' | 'BILL_REQUESTED' | 'CLOSED' | 'EXPIRED';
 export type OrderStatus = 'PENDING' | 'PREPARING' | 'READY' | 'DELIVERED' | 'CANCELLED';
 export type PaymentMethod = 'M_BANKING' | 'E_WALLET' | 'CASH';
+export type OrderChannel = 'DINE_IN' | 'TAKEAWAY';
+
+export interface ServiceLocation {
+  tableNumber: number | null;
+  channel?: OrderChannel;
+  pickupCode?: string | null;
+}
 
 export interface ApiEnvelope<T> {
   success: true;
@@ -75,10 +82,9 @@ export interface StatusHistory {
   by: string | null;
 }
 
-export interface Order {
+export interface Order extends ServiceLocation {
   id: string;
   sessionId: string;
-  tableNumber: number;
   orderItems: OrderItem[];
   subtotal: number;
   orderStatus: OrderStatus;
@@ -88,14 +94,13 @@ export interface Order {
   updatedAt?: string;
 }
 
-export interface TableSession {
+export interface TableSession extends ServiceLocation {
   id: string;
-  tableId: string;
-  tableNumber: number;
+  tableId: string | null;
   status: SessionStatus;
   paymentMethod: PaymentMethod | null;
   requiresFirstOrderApproval: boolean;
-  createdBy: string;
+  createdBy: string | null;
   expiresAt: string;
   billRequestedAt: string | null;
   createdAt: string;
@@ -117,10 +122,10 @@ export interface CafeTable {
   currentSession: TableSession | null;
 }
 
-export interface Payment {
+export interface Payment extends ServiceLocation {
   id: string;
   sessionId: string;
-  tableNumber: number;
+  shiftId?: string;
   method: PaymentMethod;
   totalAmount: number;
   status: 'PAID';
@@ -138,12 +143,46 @@ export interface PaymentInfo {
   note?: string;
 }
 
-export interface CustomerSession {
+export interface CustomerSession extends ServiceLocation {
   id: string;
-  tableNumber: number;
   status: SessionStatus;
   paymentMethod: PaymentMethod | null;
   expiresAt: string;
   billRequestedAt: string | null;
   paymentInfo: PaymentInfo | null;
+}
+
+export type ShiftPeriod = 'MORNING' | 'NIGHT';
+export type ExpenseMethod = 'CASH' | 'NON_CASH';
+
+export interface CashierShift {
+  id: string;
+  period: ShiftPeriod;
+  status: 'OPEN' | 'CLOSED';
+  openedAt: string;
+  openedBy: string;
+  openedByName: string;
+  openingCash: number;
+  previousActualCash?: number | null;
+  handoverDifference?: number | null;
+  openingNote?: string | null;
+  sales: Record<PaymentMethod, number>;
+  paymentCount: number;
+  cashExpenses: number;
+  nonCashExpenses: number;
+  expectedCash: number;
+  actualCash: number | null;
+  difference: number | null;
+  closingNote: string | null;
+  closedAt: string | null;
+  closedBy: string | null;
+  closedByName: string | null;
+}
+
+export interface ShiftExpense {
+  id: string;
+  description: string;
+  amount: number;
+  method: ExpenseMethod;
+  createdAt: string;
 }

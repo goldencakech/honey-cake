@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ClipboardList, ReceiptText, UtensilsCrossed } from 'lucide-react';
+import { ClipboardList, Package, ReceiptText, UtensilsCrossed } from 'lucide-react';
+import { serviceLabel } from '@honeycake/shared';
 import { LogoMark, cn } from '@honeycake/shared/ui';
 import { useSessionStore } from '../stores/session';
 import { useCurrentSession } from '../lib/hooks';
@@ -30,9 +31,9 @@ export function AppShell() {
           {session && (
             <div className="flex items-center gap-2 rounded-full border border-sand bg-paper py-1 pl-1 pr-3">
               <span className="flex size-7 items-center justify-center rounded-full bg-olive font-display text-sm font-semibold text-cream">
-                {session.tableNumber}
+                {session.channel === 'TAKEAWAY' ? <Package className="size-4" /> : session.tableNumber}
               </span>
-              <span className="text-sm font-medium text-wood-dark">Meja {session.tableNumber}</span>
+              <span className="text-sm font-medium text-wood-dark">{serviceLabel(session)}</span>
             </div>
           )}
         </div>
