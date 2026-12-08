@@ -81,12 +81,34 @@ Password semua akun demo = nilai `SEED_PASSWORD` di `server/.env`.
 
 ### Midtrans Sandbox
 
-Atur `MIDTRANS_SERVER_KEY` dan `MIDTRANS_IS_PRODUCTION=false` di `server/.env`. Pilih metode E-Wallet atau
-M-Banking pada tagihan pelanggan untuk membuka checkout Snap; metode Tunai tetap dibayar di kasir. Di dashboard
-Midtrans, atur Payment Notification URL ke `https://<api-public>/api/v1/payments/midtrans/notification`.
-URL notifikasi harus dapat diakses Midtrans (gunakan HTTPS atau tunnel saat pengembangan lokal). Sesi online
-hanya ditutup setelah backend memverifikasi signature, jumlah, dan status notifikasi; jangan menganggap redirect
-kembali dari browser sebagai bukti pembayaran. Client Key tidak diperlukan untuk alur redirect ini.
+Atur `MIDTRANS_SERVER_KEY` (Server Key sandbox, berawalan `SB-Mid-server-`) dan `MIDTRANS_IS_PRODUCTION=false`
+di `server/.env`. Pilih metode E-Wallet atau M-Banking pada tagihan pelanggan untuk membuka checkout Snap; metode
+Tunai tetap dibayar di kasir. Sesi online hanya ditutup setelah backend memverifikasi signature, jumlah, dan status
+notifikasi; jangan menganggap redirect kembali dari browser sebagai bukti pembayaran. Client Key tidak diperlukan
+untuk alur redirect ini, dan signature notifikasi diverifikasi dengan Server Key (tidak ada secret terpisah).
+
+URL notifikasi harus berupa HTTPS publik yang dapat diakses Midtrans. Saat pengembangan lokal, buka tunnel ke API:
+
+```bash
+cloudflared tunnel --url http://localhost:8000   # atau: ngrok http 8000
+```
+
+Lalu isi `server/.env` dan muat ulang konfigurasi:
+
+```bash
+MIDTRANS_NOTIFICATION_URL=https://<host-tunnel>/api/v1/payments/midtrans/notification
+cd server && php artisan config:clear
+```
+
+Bila `MIDTRANS_NOTIFICATION_URL` terisi, backend mengirim header `X-Override-Notification` pada setiap transaksi
+Snap sehingga URL ini dipakai menggantikan setelan dashboard. Bila kosong, Midtrans memakai Payment Notification URL
+di dashboard (Settings → Payment → Notification URL); isi dengan URL yang sama. URL quick tunnel berubah setiap
+kali `cloudflared` dijalankan ulang, jadi perbarui `.env` (dan dashboard) setiap kali.
+
+Di dashboard sandbox, aktifkan minimal satu metode e-wallet/QRIS dan satu bank transfer/VA di Snap Preferences.
+Untuk menguji, bayar transaksi lewat simulator Midtrans (`simulator.sandbox.midtrans.com`); sesi harus tertutup
+otomatis. Cek cepat endpoint: `POST` kosong ke URL notifikasi harus membalas `401 INVALID_PAYMENT_SIGNATURE`.
+Tombol "Test notification" di dashboard juga akan mendapat 401/404 karena order-nya fiktif; itu normal.
 
 ## Pengujian
 

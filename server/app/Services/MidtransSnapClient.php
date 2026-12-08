@@ -22,6 +22,10 @@ class MidtransSnapClient
             ->acceptJson()
             ->asJson()
             ->timeout(15)
+            ->when(
+                config('services.midtrans.notification_url'),
+                fn ($request, $url) => $request->withHeaders(['X-Override-Notification' => $url]),
+            )
             ->post($baseUrl.'/snap/v1/transactions', [
                 'transaction_details' => [
                     'order_id' => $orderId,

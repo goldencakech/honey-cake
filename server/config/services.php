@@ -38,6 +38,8 @@ return [
     'midtrans' => [
         'server_key' => env('MIDTRANS_SERVER_KEY'),
         'is_production' => (bool) env('MIDTRANS_IS_PRODUCTION', false),
+        // Opsional: URL publik HTTPS untuk notifikasi; menimpa URL di dashboard Midtrans per transaksi.
+        'notification_url' => env('MIDTRANS_NOTIFICATION_URL'),
     ],
 
 ];
