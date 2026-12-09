@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\BillRequest;
 use App\Http\Requests\CloseSessionRequest;
@@ -52,14 +53,26 @@ class SessionController extends Controller
 
     public function enter(EnterSessionRequest $request): JsonResponse
     {
-        $result = $this->tableSessions->enter($request->validated('token'));
+        return ApiResponse::ok($this->customerAccess($this->tableSessions->enter($request->validated('token'))));
+    }
 
-        return ApiResponse::ok([
+    public function takeaway(): JsonResponse
+    {
+        if (! config('honeycake.session.public_takeaway')) {
+            throw ApiException::notFound('Pesanan bungkus dibuat di kasir.');
+        }
+
+        return ApiResponse::created($this->customerAccess($this->tableSessions->createTakeaway()));
+    }
+
+    private function customerAccess(array $result): array
+    {
+        return [
             'accessToken' => $result['token'],
             'tokenType' => 'Bearer',
             'expiresIn' => $result['expiresIn'],
             'session' => $this->customerView($result['session']),
-        ]);
+        ];
     }
 
     public function current(Request $request): JsonResponse
@@ -100,7 +113,13 @@ class SessionController extends Controller
 
     public function close(CloseSessionRequest $request, string $id): JsonResponse
     {
-        $result = $this->tableSessions->close($id, $this->auth($request)->userId, $request->validated('paymentMethod'));
+        $result = $this->tableSessions->close(
+            $id,
+            $this->auth($request)->userId,
+            $request->validated('paymentMethod'),
+            $request->validated('shiftId'),
+            $request->has('expectedTotal') ? (int) $request->validated('expectedTotal') : null,
+        );
 
         return ApiResponse::ok([
             'session' => Presenter::session($result['session']),
@@ -135,6 +154,8 @@ class SessionController extends Controller
         return [
             'id' => $session['id'],
             'tableNumber' => $session['tableNumber'],
+            'channel' => $session['channel'] ?? 'DINE_IN',
+            'pickupCode' => $session['pickupCode'] ?? null,
             'status' => $session['status'],
             'paymentMethod' => $method,
             'expiresAt' => $session['expiresAt'],

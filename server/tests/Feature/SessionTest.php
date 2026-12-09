@@ -75,7 +75,8 @@ class SessionTest extends FeatureTestCase
         $this->as($cashier)->postJson("/api/v1/sessions/{$session['sessionId']}/reopen")->assertOk()->assertJsonPath('data.status', 'ACTIVE');
 
         $this->as($admin)->postJson("/api/v1/sessions/{$session['sessionId']}/force-close")->assertOk()->assertJsonPath('data.status', 'CLOSED');
-        $this->assertError($this->as($session['customerToken'])->getJson('/api/v1/sessions/current'), 410, 'SESSION_EXPIRED');
+        // Tutup paksa admin dibedakan dari sesi lunas agar pelanggan mendapat pesan yang tepat.
+        $this->assertError($this->as($session['customerToken'])->getJson('/api/v1/sessions/current'), 410, 'SESSION_FORCE_CLOSED');
     }
 
     public function test_rotate_token_during_bill_request_lets_customer_return_without_ordering(): void

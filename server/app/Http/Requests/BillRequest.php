@@ -10,7 +10,7 @@ class BillRequest extends ApiRequest
     public function rules(): array
     {
         return [
-            'paymentMethod' => ['required', Rule::in(Status::PAYMENT_METHODS)],
+            'paymentMethod' => ['required', Rule::in(Status::CASHIER_PAYMENT_METHODS)],
         ];
     }
 }

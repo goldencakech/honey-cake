@@ -1,7 +1,21 @@
 export type Role = 'admin' | 'waiter' | 'cashier' | 'kitchen';
 export type SessionStatus = 'ACTIVE' | 'BILL_REQUESTED' | 'CLOSED' | 'EXPIRED';
 export type OrderStatus = 'PENDING' | 'PREPARING' | 'READY' | 'DELIVERED' | 'CANCELLED';
-export type PaymentMethod = 'M_BANKING' | 'E_WALLET' | 'CASH';
+/** PLATFORM: pesanan online yang uangnya diselesaikan oleh GoFood/GrabFood/ShopeeFood. */
+export type PaymentMethod = 'M_BANKING' | 'E_WALLET' | 'CASH' | 'PLATFORM';
+/** Metode yang dipilih pelanggan/kasir saat membayar di kafe. */
+export type CashierPaymentMethod = Exclude<PaymentMethod, 'PLATFORM'>;
+export type OrderChannel = 'DINE_IN' | 'TAKEAWAY' | 'ONLINE';
+export type OnlinePlatform = 'GOFOOD' | 'GRABFOOD' | 'SHOPEEFOOD';
+
+export interface ServiceLocation {
+  tableNumber: number | null;
+  channel?: OrderChannel;
+  pickupCode?: string | null;
+  customerName?: string | null;
+  platform?: OnlinePlatform | null;
+  externalOrderId?: string | null;
+}
 
 export interface ApiEnvelope<T> {
   success: true;
@@ -75,10 +89,9 @@ export interface StatusHistory {
   by: string | null;
 }
 
-export interface Order {
+export interface Order extends ServiceLocation {
   id: string;
   sessionId: string;
-  tableNumber: number;
   orderItems: OrderItem[];
   subtotal: number;
   orderStatus: OrderStatus;
@@ -88,14 +101,15 @@ export interface Order {
   updatedAt?: string;
 }
 
-export interface TableSession {
+export interface TableSession extends ServiceLocation {
   id: string;
-  tableId: string;
-  tableNumber: number;
+  /** 'CASHIER' untuk pesanan bungkus/online yang dibuat kasir (tanpa QR). */
+  source?: 'CASHIER' | null;
+  tableId: string | null;
   status: SessionStatus;
   paymentMethod: PaymentMethod | null;
   requiresFirstOrderApproval: boolean;
-  createdBy: string;
+  createdBy: string | null;
   expiresAt: string;
   billRequestedAt: string | null;
   createdAt: string;
@@ -128,19 +142,42 @@ export interface CafeTable {
   currentSession: TableSession | null;
 }
 
-export interface Payment {
+export interface Payment extends ServiceLocation {
   id: string;
   sessionId: string;
-  tableNumber: number;
+  /** null bila lunas via Midtrans saat tidak ada shift kasir terbuka. */
+  shiftId?: string | null;
   method: PaymentMethod;
   totalAmount: number;
+  /** Komisi/potongan platform (pesanan online); null bila belum diketahui. */
+  commission?: number | null;
+  netAmount?: number | null;
+  reconciledAt?: string | null;
+  /** Hanya PAID yang dihitung di laporan; CREATING/PENDING/FAILED = percobaan Midtrans. */
   status: 'CREATING' | 'PENDING' | 'FAILED' | 'PAID';
+  /** ID staf, atau 'MIDTRANS' bila dikonfirmasi gateway. */
   confirmedBy?: string | null;
   gateway?: 'MIDTRANS';
   providerOrderId?: string;
   providerTransactionId?: string | null;
   redirectUrl?: string;
   paidAt: string | null;
+}
+
+export interface CashierOrderInput {
+  type: Exclude<OrderChannel, 'DINE_IN'>;
+  customerName?: string;
+  platform?: OnlinePlatform;
+  externalOrderId?: string;
+  commission?: number;
+  shiftId?: string;
+  items: { menuId: string; quantity: number; notes?: string; variants?: { name: string; label: string }[] }[];
+}
+
+export interface CashierOrderResult {
+  session: TableSession;
+  order: Order;
+  payment: Payment | null;
 }
 
 export interface PaymentInfo {
@@ -153,12 +190,47 @@ export interface PaymentInfo {
   note?: string;
 }
 
-export interface CustomerSession {
+export interface CustomerSession extends ServiceLocation {
   id: string;
-  tableNumber: number;
   status: SessionStatus;
   paymentMethod: PaymentMethod | null;
   expiresAt: string;
   billRequestedAt: string | null;
   paymentInfo: PaymentInfo | null;
+}
+
+export type ShiftPeriod = 'MORNING' | 'NIGHT';
+export type ExpenseMethod = 'CASH' | 'NON_CASH';
+
+export interface CashierShift {
+  id: string;
+  period: ShiftPeriod;
+  status: 'OPEN' | 'CLOSED';
+  openedAt: string;
+  openedBy: string;
+  openedByName: string;
+  openingCash: number;
+  previousActualCash?: number | null;
+  handoverDifference?: number | null;
+  openingNote?: string | null;
+  /** PLATFORM opsional: shift lama dibuat sebelum ada pesanan online. */
+  sales: Record<CashierPaymentMethod, number> & { PLATFORM?: number };
+  paymentCount: number;
+  cashExpenses: number;
+  nonCashExpenses: number;
+  expectedCash: number;
+  actualCash: number | null;
+  difference: number | null;
+  closingNote: string | null;
+  closedAt: string | null;
+  closedBy: string | null;
+  closedByName: string | null;
+}
+
+export interface ShiftExpense {
+  id: string;
+  description: string;
+  amount: number;
+  method: ExpenseMethod;
+  createdAt: string;
 }

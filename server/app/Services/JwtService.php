@@ -58,7 +58,7 @@ class JwtService
     {
         return JWT::encode([
             'iss' => $this->issuer,
-            'sub' => 'table:'.$session['tableNumber'],
+            'sub' => $session['tableNumber'] === null ? 'takeaway:'.$session['id'] : 'table:'.$session['tableNumber'],
             'typ' => 'customer',
             'sid' => $session['id'],
             'tbl' => $session['tableNumber'],

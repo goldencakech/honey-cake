@@ -1,4 +1,4 @@
-import type { OrderStatus, PaymentMethod, Role, SessionStatus } from './types';
+import type { CashierPaymentMethod, OnlinePlatform, OrderChannel, OrderStatus, PaymentMethod, Role, SessionStatus } from './types';
 
 export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   PENDING: 'Menunggu',
@@ -42,6 +42,24 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   M_BANKING: 'M-Banking',
   E_WALLET: 'E-Wallet / QRIS',
   CASH: 'Bayar di Kasir',
+  PLATFORM: 'Dibayar via Platform',
+};
+
+/** Metode yang bisa dipilih di kasir/aplikasi pelanggan (PLATFORM hanya untuk pesanan online). */
+export const CASHIER_PAYMENT_METHODS: CashierPaymentMethod[] = ['M_BANKING', 'E_WALLET', 'CASH'];
+
+export const ONLINE_PLATFORMS: OnlinePlatform[] = ['GOFOOD', 'GRABFOOD', 'SHOPEEFOOD'];
+
+export const PLATFORM_LABEL: Record<OnlinePlatform, string> = {
+  GOFOOD: 'GoFood',
+  GRABFOOD: 'GrabFood',
+  SHOPEEFOOD: 'ShopeeFood',
+};
+
+export const CHANNEL_LABEL: Record<OrderChannel, string> = {
+  DINE_IN: 'Makan di tempat',
+  TAKEAWAY: 'Bungkus',
+  ONLINE: 'Online',
 };
 
 export const ROLE_LABEL: Record<Role, string> = {

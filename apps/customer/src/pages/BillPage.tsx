@@ -5,6 +5,7 @@ import { Banknote, Clock, CreditCard, ExternalLink, ReceiptText } from 'lucide-r
 import {
   errorMessage,
   formatRupiah,
+  serviceLabel,
   type CustomerSession,
   type PaymentMethod,
 } from '@honeycake/shared';
@@ -107,7 +108,7 @@ export function BillPage() {
 
   return (
     <div className="pb-28">
-      <PageTitle title="Tagihan" subtitle={`Meja ${session.tableNumber}`} />
+      <PageTitle title="Tagihan" subtitle={serviceLabel(session)} />
 
       {/* Struk */}
       <section className="mx-5 rounded-2xl border border-sand/60 bg-paper shadow-soft">

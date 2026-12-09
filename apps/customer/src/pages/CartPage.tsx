@@ -1,7 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ShoppingBag, Trash2 } from 'lucide-react';
-import { ApiError, errorMessage, formatRupiah } from '@honeycake/shared';
+import { ApiError, errorMessage, formatRupiah, serviceLabel } from '@honeycake/shared';
 import { Button, EmptyState, IconButton, MenuThumb, toast } from '@honeycake/shared/ui';
 import { PageTitle } from '../components/PageTitle';
 import { QuantityStepper } from '../components/QuantityStepper';
@@ -67,7 +67,7 @@ export function CartPage() {
 
   return (
     <div className="pb-24">
-      <PageTitle title="Keranjang" subtitle={`Meja ${session?.tableNumber} · ${items.length} item`} />
+      <PageTitle title="Keranjang" subtitle={session ? `${serviceLabel(session)} · ${items.length} item` : undefined} />
 
       <ul className="space-y-3 px-5">
         {items.map((item) => (

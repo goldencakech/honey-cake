@@ -1,3 +1,6 @@
+import { PLATFORM_LABEL } from './constants';
+import type { ServiceLocation } from './types';
+
 const rupiah = new Intl.NumberFormat('id-ID', {
   style: 'currency',
   currency: 'IDR',
@@ -7,6 +10,26 @@ const rupiah = new Intl.NumberFormat('id-ID', {
 export function formatRupiah(value: number): string {
   // Intl memakai spasi tak-putus antara "Rp" dan angka sehingga harga tidak terpotong baris.
   return rupiah.format(value);
+}
+
+/** Label singkat channel: "Meja 5", "Bungkus", "GoFood", "GrabFood", "ShopeeFood". */
+export function channelLabel(location: ServiceLocation): string {
+  if (location.channel === 'ONLINE') return location.platform ? PLATFORM_LABEL[location.platform] : 'Online';
+  if (location.channel === 'TAKEAWAY') return 'Bungkus';
+  return `Meja ${location.tableNumber}`;
+}
+
+/** Label lengkap: "Meja 5", "Bungkus · AB12CD · Rina", "GoFood · GF-001". */
+export function serviceLabel(location: ServiceLocation): string {
+  const name = location.customerName ? ` · ${location.customerName}` : '';
+  if (location.channel === 'ONLINE') return `${channelLabel(location)} · ${location.externalOrderId ?? '-'}${name}`;
+  if (location.channel === 'TAKEAWAY') return `Bungkus · ${location.pickupCode}${name}`;
+  return `Meja ${location.tableNumber}`;
+}
+
+/** Pesanan diambil di konter (bungkus / driver online), bukan diantar ke meja. */
+export function isPickup(location: ServiceLocation): boolean {
+  return location.channel === 'TAKEAWAY' || location.channel === 'ONLINE';
 }
 
 export function formatTime(iso: string | null | undefined): string {
