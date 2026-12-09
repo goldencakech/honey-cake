@@ -88,10 +88,12 @@ class ShiftService
     {
         $shift = $this->requireActive($tx, $staffId, $shiftId);
         $sales = $shift['sales'];
-        $sales[$method] += $amount;
+        // Shift lama belum punya kunci PLATFORM.
+        $sales[$method] = ($sales[$method] ?? 0) + $amount;
         $tx->update(self::SHIFTS, $shift['id'], [
             'sales' => $sales,
             'paymentCount' => $shift['paymentCount'] + 1,
+            // Rekonsiliasi kas laci hanya dari pembayaran tunai; PLATFORM & non-tunai tidak masuk laci.
             'expectedCash' => $shift['expectedCash'] + ($method === 'CASH' ? $amount : 0),
         ]);
 

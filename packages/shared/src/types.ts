@@ -1,13 +1,20 @@
 export type Role = 'admin' | 'waiter' | 'cashier' | 'kitchen';
 export type SessionStatus = 'ACTIVE' | 'BILL_REQUESTED' | 'CLOSED' | 'EXPIRED';
 export type OrderStatus = 'PENDING' | 'PREPARING' | 'READY' | 'DELIVERED' | 'CANCELLED';
-export type PaymentMethod = 'M_BANKING' | 'E_WALLET' | 'CASH';
-export type OrderChannel = 'DINE_IN' | 'TAKEAWAY';
+/** PLATFORM: pesanan online yang uangnya diselesaikan oleh GoFood/GrabFood/ShopeeFood. */
+export type PaymentMethod = 'M_BANKING' | 'E_WALLET' | 'CASH' | 'PLATFORM';
+/** Metode yang dipilih pelanggan/kasir saat membayar di kafe. */
+export type CashierPaymentMethod = Exclude<PaymentMethod, 'PLATFORM'>;
+export type OrderChannel = 'DINE_IN' | 'TAKEAWAY' | 'ONLINE';
+export type OnlinePlatform = 'GOFOOD' | 'GRABFOOD' | 'SHOPEEFOOD';
 
 export interface ServiceLocation {
   tableNumber: number | null;
   channel?: OrderChannel;
   pickupCode?: string | null;
+  customerName?: string | null;
+  platform?: OnlinePlatform | null;
+  externalOrderId?: string | null;
 }
 
 export interface ApiEnvelope<T> {
@@ -96,6 +103,8 @@ export interface Order extends ServiceLocation {
 
 export interface TableSession extends ServiceLocation {
   id: string;
+  /** 'CASHIER' untuk pesanan bungkus/online yang dibuat kasir (tanpa QR). */
+  source?: 'CASHIER' | null;
   tableId: string | null;
   status: SessionStatus;
   paymentMethod: PaymentMethod | null;
@@ -128,9 +137,29 @@ export interface Payment extends ServiceLocation {
   shiftId?: string;
   method: PaymentMethod;
   totalAmount: number;
+  /** Komisi/potongan platform (pesanan online); null bila belum diketahui. */
+  commission?: number | null;
+  netAmount?: number | null;
+  reconciledAt?: string | null;
   status: 'PAID';
   confirmedBy: string;
   paidAt: string;
+}
+
+export interface CashierOrderInput {
+  type: Exclude<OrderChannel, 'DINE_IN'>;
+  customerName?: string;
+  platform?: OnlinePlatform;
+  externalOrderId?: string;
+  commission?: number;
+  shiftId?: string;
+  items: { menuId: string; quantity: number; notes?: string; variants?: { name: string; label: string }[] }[];
+}
+
+export interface CashierOrderResult {
+  session: TableSession;
+  order: Order;
+  payment: Payment | null;
 }
 
 export interface PaymentInfo {
@@ -166,7 +195,8 @@ export interface CashierShift {
   previousActualCash?: number | null;
   handoverDifference?: number | null;
   openingNote?: string | null;
-  sales: Record<PaymentMethod, number>;
+  /** PLATFORM opsional: shift lama dibuat sebelum ada pesanan online. */
+  sales: Record<CashierPaymentMethod, number> & { PLATFORM?: number };
   paymentCount: number;
   cashExpenses: number;
   nonCashExpenses: number;

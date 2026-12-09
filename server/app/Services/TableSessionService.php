@@ -224,7 +224,10 @@ class TableSessionService
         return $this->db->transaction(function (Transaction $tx) use ($sessionId) {
             $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
             $this->assertStatus($session, [Status::SESSION_BILL_REQUESTED], Status::SESSION_ACTIVE);
-            $changes = ['status' => Status::SESSION_ACTIVE, 'paymentMethod' => null, 'billRequestedAt' => null];
+            if (self::isCashierOrder($session)) {
+                throw new ApiException(409, 'INVALID_TRANSITION', 'Pesanan kasir tidak bisa dibuka kembali. Batalkan lalu buat pesanan baru.');
+            }
+            $changes =['status' => Status::SESSION_ACTIVE, 'paymentMethod' => null, 'billRequestedAt' => null];
             $now = CarbonImmutable::now();
             if ($this->isOverdue($session, $now)) {
                 $changes['expiresAt'] = $now->addHours(config('honeycake.session.extend_hours'));
@@ -254,35 +257,7 @@ class TableSessionService
                 throw new ApiException(409, 'BILL_CHANGED', 'Total tagihan berubah. Periksa ulang sebelum mengonfirmasi pembayaran.');
             }
 
-            $itemCounts = [];
-            foreach ($orders as $order) {
-                if ($order['orderStatus'] === Status::ORDER_CANCELLED) {
-                    continue;
-                }
-                foreach ($order['orderItems'] as $item) {
-                    $itemCounts[$item['menuId']] = ($itemCounts[$item['menuId']] ?? 0) + (int) $item['quantity'];
-                }
-            }
-
-            if ($itemCounts === []) {
-                throw ApiException::validation('Tidak ada pesanan yang bisa dibayar.');
-            }
-
-            $shiftId = $this->shifts->recordPayment($tx, $staffId, $method, $total, $expectedShiftId);
-            $payment = $tx->create('payments', [
-                'sessionId' => $sessionId,
-                'shiftId' => $shiftId,
-                'channel' => $session['channel'] ?? 'DINE_IN',
-                'pickupCode' => $session['pickupCode'] ?? null,
-                'tableNumber' => $session['tableNumber'],
-                'method' => $method,
-                'totalAmount' => $total,
-                'status' => 'PAID',
-                'confirmedBy' => $staffId,
-                'paidAt' => $now,
-            ]);
-
-            $this->stats->record($tx, $now->format('Y-m-d'), $total, $itemCounts);
+            $payment = $this->settle($tx, $session, $orders, $staffId, $method, $expectedShiftId, $now);
 
             $changes = ['status' => Status::SESSION_CLOSED, 'paymentMethod' => $method, 'closedAt' => $now, 'paymentId' => $payment['id']];
             $tx->update('table_sessions', $sessionId, $changes);
@@ -293,6 +268,52 @@ class TableSessionService
 
             return ['session' => array_merge($session, $changes), 'payment' => $payment];
         });
+    }
+
+    /**
+     * Mencatat pembayaran sebuah sesi di dalam transaksi: shift kasir,
+     * dokumen payments (berlabel channel/platform), dan agregat daily_stats.
+     * Dipakai penutupan sesi dine-in/bungkus dan pesanan online kasir.
+     *
+     * @param  array  $extra  field tambahan payments (mis. komisi platform)
+     */
+    public function settle(Transaction $tx, array $session, array $orders, string $staffId, string $method, ?string $expectedShiftId, CarbonImmutable $now, array $extra = [], ?string $paymentId = null): array
+    {
+        $itemCounts = [];
+        foreach ($orders as $order) {
+            if ($order['orderStatus'] === Status::ORDER_CANCELLED) {
+                continue;
+            }
+            foreach ($order['orderItems'] as $item) {
+                $itemCounts[$item['menuId']] = ($itemCounts[$item['menuId']] ?? 0) + (int) $item['quantity'];
+            }
+        }
+
+        if ($itemCounts === []) {
+            throw ApiException::validation('Tidak ada pesanan yang bisa dibayar.');
+        }
+
+        $total = OrderRepository::billTotal($orders);
+        $shiftId = $this->shifts->recordPayment($tx, $staffId, $method, $total, $expectedShiftId);
+        $payment = $tx->create('payments', [
+            'sessionId' => $session['id'],
+            'shiftId' => $shiftId,
+            'channel' => $session['channel'] ?? Status::CHANNEL_DINE_IN,
+            'platform' => $session['platform'] ?? null,
+            'externalOrderId' => $session['externalOrderId'] ?? null,
+            'pickupCode' => $session['pickupCode'] ?? null,
+            'customerName' => $session['customerName'] ?? null,
+            'tableNumber' => $session['tableNumber'],
+            'method' => $method,
+            'totalAmount' => $total,
+            'status' => 'PAID',
+            'confirmedBy' => $staffId,
+            'paidAt' => $now,
+        ] + $extra, $paymentId);
+
+        $this->stats->record($tx, $now->format('Y-m-d'), $total, $itemCounts);
+
+        return $payment;
     }
 
     /** Tutup paksa oleh Admin (pelanggan pergi tanpa tagihan). Tidak mencatat pembayaran. */
@@ -338,6 +359,12 @@ class TableSessionService
         }
 
         return count($overdue);
+    }
+
+    /** Sesi tanpa QR yang dibuat kasir (bungkus/online), bukan oleh pelanggan. */
+    public static function isCashierOrder(array $session): bool
+    {
+        return ($session['source'] ?? null) === 'CASHIER';
     }
 
     private function isOverdue(array $session, CarbonImmutable $now): bool

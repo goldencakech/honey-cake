@@ -6,16 +6,28 @@ use App\Exceptions\ApiException;
 use App\Support\Firestore\FirestoreClient;
 use App\Support\Firestore\Query;
 use App\Support\Firestore\Transaction;
+use App\Support\Status;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Validator;
 
 class DeliverySalesService
 {
-    private const COLLECTION = 'delivery_sales';
+    /** Transaksi CSV yang tidak (atau belum) tercatat sebagai pesanan ONLINE di kasir. */
+    public const COLLECTION = 'delivery_sales';
 
     private const COLUMNS = ['order_id', 'date', 'gross', 'deductions'];
 
     public function __construct(private readonly FirestoreClient $db) {}
+
+    /**
+     * ID dokumen deterministik per platform + ID pesanan eksternal. Dipakai
+     * sebagai ID payments pesanan ONLINE dan ID delivery_sales sehingga
+     * keduanya bisa dicocokkan tanpa query dan duplikat tertolak.
+     */
+    public static function key(string $platform, string $externalOrderId): string
+    {
+        return hash('sha256', $platform.':'.strtoupper(trim($externalOrderId)));
+    }
 
     public function import(string $provider, string $csv, string $staffId): array
     {
@@ -31,7 +43,7 @@ class DeliverySalesService
                 'deductions' => (int) $row['deductions'],
             ];
             $sale['net'] = $sale['gross'] - $sale['deductions'];
-            $id = hash('sha256', $provider.':'.$sale['externalOrderId']);
+            $id = self::key($provider, $sale['externalOrderId']);
             if (isset($records[$id])) {
                 $this->assertSameSale($records[$id], $sale);
                 $duplicates++;
@@ -40,10 +52,34 @@ class DeliverySalesService
         }
 
         return $this->db->transaction(function (Transaction $tx) use ($records, $staffId, $duplicates) {
-            $previous = $tx->getMany(self::COLLECTION, array_keys($records));
+            $ids = array_keys($records);
+            $previous = $tx->getMany(self::COLLECTION, $ids);
+            $payments = $tx->getMany('payments', $ids);
             $added = 0;
+            $reconciled = 0;
             $now = CarbonImmutable::now();
             foreach ($records as $id => $sale) {
+                // Pesanan sudah dicatat kasir sebagai ONLINE: perbarui komisinya saja,
+                // jangan menambah penjualan baru (hindari hitung ganda).
+                $payment = $payments[$id] ?? null;
+                if ($payment && ($payment['channel'] ?? null) === Status::CHANNEL_ONLINE) {
+                    $settlement = ['gross' => $sale['gross'], 'deductions' => $sale['deductions'], 'net' => $sale['net'], 'date' => $sale['date']];
+                    if (($payment['settlement'] ?? null) == $settlement) {
+                        $duplicates++;
+
+                        continue;
+                    }
+                    $tx->update('payments', $id, [
+                        'commission' => $sale['deductions'],
+                        'netAmount' => (int) $payment['totalAmount'] - $sale['deductions'],
+                        'settlement' => $settlement,
+                        'reconciledAt' => $now,
+                        'reconciledBy' => $staffId,
+                    ]);
+                    $reconciled++;
+
+                    continue;
+                }
                 if (isset($previous[$id])) {
                     $this->assertSameSale($previous[$id], $sale);
                     $duplicates++;
@@ -54,14 +90,14 @@ class DeliverySalesService
                 $added++;
             }
 
-            return ['added' => $added, 'duplicates' => $duplicates];
+            return ['added' => $added, 'duplicates' => $duplicates, 'reconciled' => $reconciled];
         });
     }
 
     public function daily(string $date): array
     {
         $sales = $this->db->runQuery(Query::from(self::COLLECTION)->where('date', '==', $date));
-        $totals = array_fill_keys(['GOFOOD', 'GRABFOOD'], ['count' => 0, 'gross' => 0, 'deductions' => 0, 'net' => 0]);
+        $totals = array_fill_keys(Status::PLATFORMS,['count' => 0, 'gross' => 0, 'deductions' => 0, 'net' => 0]);
         foreach ($sales as $sale) {
             $total = &$totals[$sale['provider']];
             $total['count']++;

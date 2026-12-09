@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChefHat, CookingPot, Hourglass, Package, PackageCheck, Search, X } from 'lucide-react';
+import { Bike, ChefHat, CookingPot, Hourglass, Package, PackageCheck, Search, X } from 'lucide-react';
 import {
+  isPickup,
   ORDER_NEXT,
   ORDER_STATUS_LABEL,
   POLL_INTERVAL,
@@ -134,7 +135,7 @@ export function KitchenPage() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3">
                           <span className="flex size-11 items-center justify-center rounded-xl bg-wood font-display text-lg font-semibold text-cream">
-                            {order.channel === 'TAKEAWAY' ? <Package className="size-5" /> : order.tableNumber}
+                            {order.channel === 'TAKEAWAY' ? <Package className="size-5" /> : order.channel === 'ONLINE' ? <Bike className="size-5" /> : order.tableNumber}
                           </span>
                           <div>
                             <p className="text-sm font-semibold text-wood-deep">{serviceLabel(order)}</p>
@@ -175,8 +176,8 @@ export function KitchenPage() {
                               loading={advance.isPending && advance.variables?.order.id === order.id}
                               onClick={() => advance.mutate({ order, status: next })}
                             >
-                              {order.channel === 'TAKEAWAY' && order.orderStatus === 'READY' ? 'Sudah diambil' :
-                                order.channel === 'TAKEAWAY' && order.orderStatus === 'PREPARING' ? 'Siap diambil' : ACTION_LABEL[order.orderStatus]}
+                              {isPickup(order) && order.orderStatus === 'READY' ? 'Sudah diambil' :
+                                isPickup(order) && order.orderStatus === 'PREPARING' ? 'Siap diambil' : ACTION_LABEL[order.orderStatus]}
                             </Button>
                           )
                         )}

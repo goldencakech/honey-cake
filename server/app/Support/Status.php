@@ -17,7 +17,24 @@ final class Status
 
     public const SESSION_STATUSES = ['ACTIVE', 'BILL_REQUESTED', 'CLOSED', 'EXPIRED'];
 
-    public const PAYMENT_METHODS = ['M_BANKING', 'E_WALLET', 'CASH'];
+    /** Semua metode yang dapat tercatat di payments (termasuk PLATFORM untuk pesanan online). */
+    public const PAYMENT_METHODS = ['M_BANKING', 'E_WALLET', 'CASH', 'PLATFORM'];
+
+    /** Metode yang boleh dipilih pelanggan/kasir saat membayar di kafe. */
+    public const CASHIER_PAYMENT_METHODS = ['M_BANKING', 'E_WALLET', 'CASH'];
+
+    /** Uang pesanan online diselesaikan oleh platform (bukan kas laci). */
+    public const PAYMENT_PLATFORM = 'PLATFORM';
+
+    public const CHANNEL_DINE_IN = 'DINE_IN';
+
+    public const CHANNEL_TAKEAWAY = 'TAKEAWAY';
+
+    public const CHANNEL_ONLINE = 'ONLINE';
+
+    public const CHANNELS = ['DINE_IN', 'TAKEAWAY', 'ONLINE'];
+
+    public const PLATFORMS = ['GOFOOD', 'GRABFOOD', 'SHOPEEFOOD'];
 
     public const ORDER_PENDING = 'PENDING';
 

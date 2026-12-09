@@ -24,6 +24,9 @@ return [
         'ttl_hours' => (int) env('TABLE_SESSION_TTL_HOURS', 4),
         'extend_hours' => (int) env('TABLE_SESSION_EXTEND_HOURS', 2),
         'require_first_order_approval' => (bool) env('REQUIRE_FIRST_ORDER_APPROVAL', false),
+        // Pesanan bungkus mandiri dari aplikasi pelanggan (POST /sessions/takeaway).
+        // Default mati: bungkus & online dibuat kasir lewat POST /cashier/orders.
+        'public_takeaway' => (bool) env('PUBLIC_TAKEAWAY_ENABLED', false),
     ],
 
     'customer_app_url' => rtrim((string) env('CUSTOMER_APP_URL', 'http://localhost:5173'), '/'),

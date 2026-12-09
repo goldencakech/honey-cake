@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\BillRequest;
 use App\Http\Requests\CloseSessionRequest;
@@ -55,6 +56,10 @@ class SessionController extends Controller
 
     public function takeaway(): JsonResponse
     {
+        if (! config('honeycake.session.public_takeaway')) {
+            throw ApiException::notFound('Pesanan bungkus dibuat di kasir.');
+        }
+
         return ApiResponse::created($this->customerAccess($this->tableSessions->createTakeaway()));
     }
 

@@ -41,7 +41,7 @@ export function ShiftsPage() {
 
   return (
     <>
-      <PageHeader title="Shift Kasir" description="Catat kas awal, penjualan, pengeluaran, dan kas aktual saat serah terima." />
+      <PageHeader title="Shift Kasir" description="Catat kas awal, penjualan, pengeluaran, dan kas aktual saat serah terima. Kas yang diharapkan hanya menghitung pembayaran tunai." />
       {active.isLoading ? <PageLoader /> : active.isError ? (
         <p role="alert" className="text-sm text-terracotta">{errorMessage(active.error)}</p>
       ) : !active.data ? <OpenShift previous={previous} onOpened={(opened) => setSelected(opened.id)} /> : (
@@ -115,6 +115,8 @@ function ShiftSummary({ shift }: { shift: CashierShift }) {
     ['Kas awal', shift.openingCash],
     ['Pendapatan tunai', shift.sales.CASH],
     ['Pendapatan non-tunai', nonCash],
+    // Pesanan online diselesaikan platform: tampil di ringkasan, tidak masuk kas laci.
+    ['Pesanan online (via platform)', shift.sales.PLATFORM ?? 0],
     ['Pengeluaran tunai', shift.cashExpenses],
     ['Pengeluaran non-tunai', shift.nonCashExpenses],
     ['Kas yang diharapkan', shift.expectedCash],

@@ -1,13 +1,19 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Banknote, Landmark, Printer, Smartphone, Wallet } from 'lucide-react';
+import { Banknote, Bike, Landmark, Package, Printer, Smartphone, Utensils, Wallet } from 'lucide-react';
 import {
+  CHANNEL_LABEL,
+  ONLINE_PLATFORMS,
   PAYMENT_METHOD_LABEL,
+  PLATFORM_LABEL,
+  channelLabel,
   errorMessage,
   formatRupiah,
   formatTime,
   isoDate,
   serviceLabel,
+  type OnlinePlatform,
+  type OrderChannel,
   type Payment,
   type PaymentMethod,
 } from '@honeycake/shared';
@@ -17,17 +23,30 @@ import { DeliveryReport, type DeliveryReportData } from '../components/DeliveryR
 import { StatCard } from '../components/StatCard';
 import { api } from '../lib/api';
 
-interface DailyReport {
+export interface PlatformSummary {
+  count: number;
+  gross: number;
+  commission: number;
+  net: number;
+  /** Pesanan yang komisinya belum diketahui. */
+  unreconciled: number;
+}
+
+export interface DailyReport {
   date: string;
   totalSales: number;
   paidSessions: number;
   byMethod: Record<PaymentMethod, { count: number; total: number }>;
+  byChannel: Record<OrderChannel, { count: number; total: number }>;
+  byPlatform: Record<OnlinePlatform, PlatformSummary>;
   items: { menuId: string; name: string; quantity: number; price: number }[];
   payments: Payment[];
   delivery: DeliveryReportData;
 }
 
-const METHOD_ICON: Record<PaymentMethod, typeof Wallet> = { M_BANKING: Landmark, E_WALLET: Smartphone, CASH: Banknote };
+const METHOD_ICON: Record<PaymentMethod, typeof Wallet> = { M_BANKING: Landmark, E_WALLET: Smartphone, CASH: Banknote, PLATFORM: Bike };
+const CHANNEL_ICON: Record<OrderChannel, typeof Wallet> = { DINE_IN: Utensils, TAKEAWAY: Package, ONLINE: Bike };
+const CHANNELS: OrderChannel[] = ['DINE_IN', 'TAKEAWAY', 'ONLINE'];
 
 export function ReportsPage() {
   const [date, setDate] = useState(isoDate());
@@ -42,7 +61,7 @@ export function ReportsPage() {
     <>
       <PageHeader
         title="Laporan Harian"
-        description="Rincian pembayaran kasir dan penjualan dari GoFood serta GrabFood."
+        description="Seluruh transaksi kasir: makan di tempat, bungkus, serta pesanan GoFood, GrabFood, dan ShopeeFood."
         actions={
           <>
             <Input type="date" value={date} max={isoDate()} onChange={(e) => e.target.value && setDate(e.target.value)} className="w-44" />
@@ -60,7 +79,18 @@ export function ReportsPage() {
       ) : (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Penjualan di kasir" value={formatRupiah(r.totalSales)} icon={<Wallet className="size-5" />} accent="olive" />
+            <StatCard label="Total penjualan (semua channel)" value={formatRupiah(r.totalSales)} icon={<Wallet className="size-5" />} accent="olive"
+              hint={`${r.paidSessions} transaksi`} />
+            {CHANNELS.map((c) => {
+              const Icon = CHANNEL_ICON[c];
+              return (
+                <StatCard key={c} label={CHANNEL_LABEL[c]} value={formatRupiah(r.byChannel[c].total)} icon={<Icon className="size-5" />}
+                  hint={`${r.byChannel[c].count} transaksi`} />
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map((m) => {
               const Icon = METHOD_ICON[m];
               return (
@@ -75,9 +105,43 @@ export function ReportsPage() {
             })}
           </div>
 
+          <Card>
+            <CardHeader title="Pesanan online per platform" subtitle="Kotor dari harga menu, komisi dari input kasir atau impor CSV merchant." />
+            <div className="overflow-x-auto">
+              <table className="mt-3 w-full min-w-[520px] text-sm">
+                <thead className="border-y border-beige bg-cream/70 text-left text-xs uppercase tracking-[0.08em] text-ink-faint">
+                  <tr>
+                    <th className="px-5 py-2.5 font-medium">Platform</th>
+                    <th className="px-5 py-2.5 text-right font-medium">Pesanan</th>
+                    <th className="px-5 py-2.5 text-right font-medium">Kotor</th>
+                    <th className="px-5 py-2.5 text-right font-medium">Komisi</th>
+                    <th className="px-5 py-2.5 text-right font-medium">Bersih</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-beige/70">
+                  {ONLINE_PLATFORMS.map((p) => {
+                    const s = r.byPlatform[p];
+                    return (
+                      <tr key={p}>
+                        <td className="px-5 py-2.5 text-ink">
+                          {PLATFORM_LABEL[p]}
+                          {s.unreconciled > 0 && <span className="ml-2 text-xs text-terracotta">{s.unreconciled} komisi belum diketahui</span>}
+                        </td>
+                        <td className="px-5 py-2.5 text-right">{s.count}</td>
+                        <td className="px-5 py-2.5 text-right">{formatRupiah(s.gross)}</td>
+                        <td className="px-5 py-2.5 text-right">{formatRupiah(s.commission)}</td>
+                        <td className="px-5 py-2.5 text-right font-semibold text-wood-deep">{formatRupiah(s.net)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
           <div className="grid gap-6 xl:grid-cols-2">
             <Card>
-              <CardHeader title="Menu terjual di kasir" subtitle={`${r.items.reduce((s, i) => s + i.quantity, 0)} porsi dari ${r.paidSessions} transaksi`} />
+              <CardHeader title="Menu terjual" subtitle={`${r.items.reduce((s, i) => s + i.quantity, 0)} porsi dari ${r.paidSessions} transaksi semua channel`} />
               {r.items.length === 0 ? (
                 <EmptyState title="Belum ada penjualan" className="py-12" />
               ) : (
@@ -105,26 +169,35 @@ export function ReportsPage() {
               {r.payments.length === 0 ? (
                 <EmptyState title="Belum ada transaksi" className="py-12" />
               ) : (
-                <table className="mt-3 w-full text-sm">
-                  <thead className="border-y border-beige bg-cream/70 text-left text-xs uppercase tracking-[0.08em] text-ink-faint">
-                    <tr>
-                      <th className="px-5 py-2.5 font-medium">Waktu</th>
-                      <th className="px-5 py-2.5 font-medium">Pesanan</th>
-                      <th className="px-5 py-2.5 font-medium">Metode</th>
-                      <th className="px-5 py-2.5 text-right font-medium">Jumlah</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-beige/70">
-                    {r.payments.map((p) => (
-                      <tr key={p.id}>
-                        <td className="px-5 py-2.5 text-ink-soft">{formatTime(p.paidAt)}</td>
-                        <td className="px-5 py-2.5 text-ink">{serviceLabel(p)}</td>
-                        <td className="px-5 py-2.5 text-ink-soft">{PAYMENT_METHOD_LABEL[p.method]}</td>
-                        <td className="px-5 py-2.5 text-right font-semibold text-wood-deep">{formatRupiah(p.totalAmount)}</td>
+                <div className="overflow-x-auto">
+                  <table className="mt-3 w-full text-sm">
+                    <thead className="border-y border-beige bg-cream/70 text-left text-xs uppercase tracking-[0.08em] text-ink-faint">
+                      <tr>
+                        <th className="px-5 py-2.5 font-medium">Waktu</th>
+                        <th className="px-5 py-2.5 font-medium">Channel</th>
+                        <th className="px-5 py-2.5 font-medium">Pesanan</th>
+                        <th className="px-5 py-2.5 font-medium">Metode</th>
+                        <th className="px-5 py-2.5 text-right font-medium">Jumlah</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-beige/70">
+                      {r.payments.map((p) => (
+                        <tr key={p.id}>
+                          <td className="px-5 py-2.5 text-ink-soft">{formatTime(p.paidAt)}</td>
+                          <td className="px-5 py-2.5 text-ink-soft">{channelLabel(p)}</td>
+                          <td className="px-5 py-2.5 text-ink">{serviceLabel(p)}</td>
+                          <td className="px-5 py-2.5 text-ink-soft">{PAYMENT_METHOD_LABEL[p.method]}</td>
+                          <td className="px-5 py-2.5 text-right font-semibold text-wood-deep">
+                            {formatRupiah(p.totalAmount)}
+                            {p.commission != null && (
+                              <span className="block text-xs font-normal text-ink-faint">Komisi {formatRupiah(p.commission)}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </Card>
           </div>

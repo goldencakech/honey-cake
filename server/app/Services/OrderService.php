@@ -29,7 +29,54 @@ class OrderService
     public function place(array $session, array $items): array
     {
         $this->assertOrderable($session);
+        ['orderItems' => $orderItems, 'subtotal' => $subtotal] = $this->buildItems($items);
 
+        return $this->db->transaction(function (Transaction $tx) use ($session, $orderItems, $subtotal) {
+            $session = $this->sessions->findOrFail($session['id'], $tx);
+            $this->assertOrderable($session);
+            $channel = $session['channel'] ?? Status::CHANNEL_DINE_IN;
+            $needsApproval = $channel === Status::CHANNEL_TAKEAWAY || (
+                ($session['requiresFirstOrderApproval'] ?? false)
+                && ! $this->orders->forSession($session['id'], $tx)
+            );
+            $now = CarbonImmutable::now();
+            $tx->update('table_sessions', $session['id'], ['lastOrderAt' => $now]);
+
+            return $this->createOrder($tx, $session, $orderItems, $subtotal, $needsApproval, null, $now);
+        });
+    }
+
+    /**
+     * Menulis dokumen pesanan di dalam transaksi. Label channel/platform
+     * disalin dari sesi agar dapur & laporan tidak perlu membaca sesi.
+     */
+    public function createOrder(Transaction $tx, array $session, array $orderItems, int $subtotal, bool $needsApproval, ?string $staffId, CarbonImmutable $now): array
+    {
+        return $tx->create('orders', [
+            'sessionId' => $session['id'],
+            'channel' => $session['channel'] ?? Status::CHANNEL_DINE_IN,
+            'pickupCode' => $session['pickupCode'] ?? null,
+            'tableNumber' => $session['tableNumber'],
+            'customerName' => $session['customerName'] ?? null,
+            'platform' => $session['platform'] ?? null,
+            'externalOrderId' => $session['externalOrderId'] ?? null,
+            'orderItems' => $orderItems,
+            'subtotal' => $subtotal,
+            'orderStatus' => Status::ORDER_PENDING,
+            'needsApproval' => $needsApproval,
+            'statusHistory' => [['status' => Status::ORDER_PENDING, 'at' => $now, 'by' => $staffId]],
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]);
+    }
+
+    /**
+     * Memvalidasi menu & varian lalu menghitung harga dari database.
+     *
+     * @return array{orderItems: list<array>, subtotal: int}
+     */
+    public function buildItems(array $items): array
+    {
         $menus = $this->menus->findMany(array_column($items, 'menuId'));
         $orderItems = [];
         $subtotal = 0;
@@ -63,31 +110,7 @@ class OrderService
             ];
         }
 
-        return $this->db->transaction(function (Transaction $tx) use ($session, $orderItems, $subtotal) {
-            $session = $this->sessions->findOrFail($session['id'], $tx);
-            $this->assertOrderable($session);
-            $channel = $session['channel'] ?? 'DINE_IN';
-            $needsApproval = $channel === 'TAKEAWAY' || (
-                ($session['requiresFirstOrderApproval'] ?? false)
-                && ! $this->orders->forSession($session['id'], $tx)
-            );
-            $now = CarbonImmutable::now();
-            $tx->update('table_sessions', $session['id'], ['lastOrderAt' => $now]);
-
-            return $tx->create('orders', [
-                'sessionId' => $session['id'],
-                'channel' => $channel,
-                'pickupCode' => $session['pickupCode'] ?? null,
-                'tableNumber' => $session['tableNumber'],
-                'orderItems' => $orderItems,
-                'subtotal' => $subtotal,
-                'orderStatus' => Status::ORDER_PENDING,
-                'needsApproval' => $needsApproval,
-                'statusHistory' => [['status' => Status::ORDER_PENDING, 'at' => $now, 'by' => null]],
-                'createdAt' => $now,
-                'updatedAt' => $now,
-            ]);
-        });
+        return ['orderItems' => $orderItems, 'subtotal' => $subtotal];
     }
 
     private function assertOrderable(array $session): void
@@ -149,6 +172,7 @@ class OrderService
                 'tableNumber' => $session['tableNumber'],
                 'channel' => $session['channel'] ?? 'DINE_IN',
                 'pickupCode' => $session['pickupCode'] ?? null,
+                'customerName' => $session['customerName'] ?? null,
                 'status' => $session['status'],
                 'paymentMethod' => $session['paymentMethod'] ?? null,
             ],

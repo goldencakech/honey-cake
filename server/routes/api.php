@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CashierOrderController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DeliverySalesController;
@@ -39,6 +40,7 @@ Route::prefix('v1')->group(function () {
 
     // ---- Pelanggan (QR -> JWT customer) ------------------------------------
     Route::post('sessions/enter', [SessionController::class, 'enter'])->middleware('throttle:enter');
+    // Bungkus mandiri pelanggan: nonaktif kecuali PUBLIC_TAKEAWAY_ENABLED=true (lihat config honeycake.session).
     Route::post('sessions/takeaway', [SessionController::class, 'takeaway'])->middleware('throttle:takeaway');
 
     Route::middleware(['jwt:customer', 'throttle:customer'])->group(function () {
@@ -97,7 +99,10 @@ Route::prefix('v1')->group(function () {
 
         // Dashboard & laporan
         Route::middleware('role:cashier')->group(function () {
-            Route::get('shifts', [ShiftController::class, 'index']);
+            // Pesanan tanpa meja: bungkus & aplikasi online (GoFood/GrabFood/ShopeeFood)
+            Route::post('cashier/orders', [CashierOrderController::class, 'store']);
+            Route::post('cashier/orders/{id}/cancel', [CashierOrderController::class, 'cancel']);
+            Route::get('shifts',[ShiftController::class, 'index']);
             Route::get('shifts/current', [ShiftController::class, 'current']);
             Route::get('shifts/{id}', [ShiftController::class, 'show']);
             Route::post('shifts', [ShiftController::class, 'open']);

@@ -89,7 +89,12 @@ class DashboardService
         ], array_keys($counts), array_values($counts));
     }
 
-    /** Laporan harian: agregat, daftar pembayaran, dan rincian per metode. */
+    /**
+     * Laporan harian: agregat semua channel (meja, bungkus, online), daftar
+     * pembayaran, rincian per metode, per channel, dan per platform online
+     * (kotor, komisi, bersih). "delivery" berisi impor CSV yang tidak cocok
+     * dengan pesanan kasir dan tidak dihitung ke totalSales.
+     */
     public function daily(CarbonImmutable $date): array
     {
         $start = $date->startOfDay();
@@ -97,9 +102,28 @@ class DashboardService
         $stats = $this->stats->find($start->format('Y-m-d'));
 
         $byMethod = array_fill_keys(Status::PAYMENT_METHODS, ['count' => 0, 'total' => 0]);
+        $byChannel = array_fill_keys(Status::CHANNELS, ['count' => 0, 'total' => 0]);
+        $byPlatform = array_fill_keys(Status::PLATFORMS, ['count' => 0, 'gross' => 0, 'commission' => 0, 'net' => 0, 'unreconciled' => 0]);
         foreach ($payments as $p) {
+            $amount = (int) $p['totalAmount'];
             $byMethod[$p['method']]['count']++;
-            $byMethod[$p['method']]['total'] += (int) $p['totalAmount'];
+            $byMethod[$p['method']]['total'] += $amount;
+
+            $channel = $p['channel'] ?? Status::CHANNEL_DINE_IN;
+            $byChannel[$channel]['count']++;
+            $byChannel[$channel]['total'] += $amount;
+
+            if ($channel === Status::CHANNEL_ONLINE && isset($byPlatform[$p['platform'] ?? ''])) {
+                $platform = &$byPlatform[$p['platform']];
+                $commission = (int) ($p['commission'] ?? 0);
+                $platform['count']++;
+                $platform['gross'] += $amount;
+                $platform['commission'] += $commission;
+                $platform['net'] += $amount - $commission;
+                // Komisi belum diketahui (belum diisi kasir / belum ada CSV).
+                $platform['unreconciled'] += ($p['commission'] ?? null) === null ? 1 : 0;
+                unset($platform);
+            }
         }
 
         $itemCounts = $stats['itemCounts'] ?? [];
@@ -111,6 +135,8 @@ class DashboardService
             'totalSales' => (int) ($stats['totalSales'] ?? 0),
             'paidSessions' => (int) ($stats['paidSessions'] ?? 0),
             'byMethod' => $byMethod,
+            'byChannel' => $byChannel,
+            'byPlatform' => $byPlatform,
             'items' => array_map(fn ($menuId, $qty) => [
                 'menuId' => (string) $menuId,
                 'name' => $menus[$menuId]['name'] ?? 'Menu terhapus',

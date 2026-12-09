@@ -1,9 +1,5 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
-import { Coffee, Package, QrCode, TimerOff } from 'lucide-react';
-import { errorMessage, type CustomerSession } from '@honeycake/shared';
-import { Button, LogoMark, toast } from '@honeycake/shared/ui';
-import { api } from '../lib/api';
+import { Coffee, QrCode, Store, TimerOff } from 'lucide-react';
+import { LogoMark } from '@honeycake/shared/ui';
 import { useSessionStore } from '../stores/session';
 
 const copy = {
@@ -24,22 +20,14 @@ const copy = {
   },
 };
 
+/**
+ * Halaman akhir/awal tanpa sesi. QR hanya untuk makan di tempat;
+ * pesanan bungkus dilayani langsung di kasir.
+ */
 export function ClosedPage() {
   const reason = useSessionStore((s) => s.endReason) ?? 'invalid';
   const pickupCode = useSessionStore((s) => s.lastPickupCode);
-  const setAuth = useSessionStore((s) => s.setAuth);
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const { icon: Icon, title, body } = copy[reason];
-  const takeaway = useMutation({
-    mutationFn: () => api.post<{ accessToken: string; session: CustomerSession }>('/sessions/takeaway'),
-    onSuccess: (data) => {
-      queryClient.clear();
-      setAuth(data.accessToken, data.session);
-      navigate('/menu', { replace: true });
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-cream px-8 text-center">
@@ -56,9 +44,10 @@ export function ClosedPage() {
           Kode ambil <strong>{pickupCode}</strong>. Tunjukkan ke staf saat mengambil pesanan.
         </p>
       )}
-      <Button className="mt-6" icon={<Package className="size-5" />} loading={takeaway.isPending} onClick={() => takeaway.mutate()}>
-        {reason === 'closed' ? 'Pesan bungkus lagi' : 'Pesan bungkus'}
-      </Button>
+      <p className="mt-6 flex max-w-xs items-center gap-2 rounded-xl bg-paper px-4 py-3 text-left text-sm text-wood-dark">
+        <Store className="size-5 shrink-0" />
+        Ingin dibawa pulang? Pesan bungkus langsung di kasir.
+      </p>
       <div className="mt-12 flex items-center gap-2 text-ink-faint">
         <LogoMark className="size-6" />
         <span className="font-display text-sm">HoneyCake Café</span>
