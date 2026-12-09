@@ -97,8 +97,15 @@ export interface Order extends ServiceLocation {
   orderStatus: OrderStatus;
   needsApproval?: boolean;
   statusHistory: StatusHistory[];
+  /** Waktu bungkus diambil pelanggan / online diserahkan ke driver. */
+  handedOverAt?: string | null;
   createdAt: string;
   updatedAt?: string;
+}
+
+/** Body PATCH /orders/{id}/handover. pickupCode opsional; bila dikirim untuk bungkus harus cocok. */
+export interface HandoverRequest {
+  pickupCode?: string | null;
 }
 
 export interface TableSession extends ServiceLocation {

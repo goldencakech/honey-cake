@@ -91,6 +91,8 @@ Route::prefix('v1')->group(function () {
             Route::get('orders', [OrderController::class, 'index']);
             Route::patch('orders/{id}/status', [OrderController::class, 'updateStatus']);
             Route::patch('orders/{id}/cancel', [OrderController::class, 'cancel']);
+            // Serah terima bungkus/online (READY -> DELIVERED): kasir, dapur, dan pelayan.
+            Route::patch('orders/{id}/handover', [OrderController::class, 'handover']);
         });
         Route::patch('orders/{id}/approve', [OrderController::class, 'approve'])->middleware('role:waiter');
 

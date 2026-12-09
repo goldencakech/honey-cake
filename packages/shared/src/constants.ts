@@ -1,4 +1,4 @@
-import type { CashierPaymentMethod, OnlinePlatform, OrderChannel, OrderStatus, PaymentMethod, Role, SessionStatus } from './types';
+import type { CashierPaymentMethod, OnlinePlatform, OrderChannel, OrderStatus, PaymentMethod, Role, SessionStatus, ShiftPeriod } from './types';
 
 export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   PENDING: 'Menunggu',
@@ -61,6 +61,8 @@ export const CHANNEL_LABEL: Record<OrderChannel, string> = {
   TAKEAWAY: 'Bungkus',
   ONLINE: 'Online',
 };
+
+export const SHIFT_PERIOD_LABEL: Record<ShiftPeriod, string> = { MORNING: 'Pagi', NIGHT: 'Malam' };
 
 export const ROLE_LABEL: Record<Role, string> = {
   admin: 'Admin',

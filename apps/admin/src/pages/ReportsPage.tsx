@@ -139,8 +139,9 @@ export function ReportsPage() {
             </div>
           </Card>
 
-          <div className="grid gap-6 xl:grid-cols-2">
-            <Card>
+          {/* minmax(0, …) + min-w-0: tabel lebar tidak memaksa kolom grid melebar lalu terpotong; ia di-scroll di kartunya. */}
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <Card className="min-w-0">
               <CardHeader title="Menu terjual" subtitle={`${r.items.reduce((s, i) => s + i.quantity, 0)} porsi dari ${r.paidSessions} transaksi semua channel`} />
               {r.items.length === 0 ? (
                 <EmptyState title="Belum ada penjualan" className="py-12" />
@@ -155,7 +156,7 @@ export function ReportsPage() {
                   <tbody className="divide-y divide-beige/70">
                     {r.items.map((i) => (
                       <tr key={i.menuId}>
-                        <td className="px-5 py-2.5 text-ink">{i.name}</td>
+                        <td className="break-words px-5 py-2.5 text-ink">{i.name}</td>
                         <td className="px-5 py-2.5 text-right font-semibold text-wood-deep">{i.quantity}</td>
                       </tr>
                     ))}
@@ -164,30 +165,30 @@ export function ReportsPage() {
               )}
             </Card>
 
-            <Card>
+            <Card className="min-w-0">
               <CardHeader title="Transaksi" subtitle={`${r.payments.length} pembayaran`} />
               {r.payments.length === 0 ? (
                 <EmptyState title="Belum ada transaksi" className="py-12" />
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="mt-3 w-full text-sm">
+                <div className="overflow-x-auto" data-testid="transactions-scroll">
+                  <table className="mt-3 w-full min-w-[620px] text-sm">
                     <thead className="border-y border-beige bg-cream/70 text-left text-xs uppercase tracking-[0.08em] text-ink-faint">
                       <tr>
-                        <th className="px-5 py-2.5 font-medium">Waktu</th>
-                        <th className="px-5 py-2.5 font-medium">Channel</th>
-                        <th className="px-5 py-2.5 font-medium">Pesanan</th>
-                        <th className="px-5 py-2.5 font-medium">Metode</th>
-                        <th className="px-5 py-2.5 text-right font-medium">Jumlah</th>
+                        <th className="px-4 py-2.5 font-medium">Waktu</th>
+                        <th className="px-4 py-2.5 font-medium">Channel</th>
+                        <th className="px-4 py-2.5 font-medium">Pesanan</th>
+                        <th className="px-4 py-2.5 font-medium">Metode</th>
+                        <th className="px-4 py-2.5 text-right font-medium">Jumlah</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-beige/70">
                       {r.payments.map((p) => (
                         <tr key={p.id}>
-                          <td className="px-5 py-2.5 text-ink-soft">{formatTime(p.paidAt)}</td>
-                          <td className="px-5 py-2.5 text-ink-soft">{channelLabel(p)}</td>
-                          <td className="px-5 py-2.5 text-ink">{serviceLabel(p)}</td>
-                          <td className="px-5 py-2.5 text-ink-soft">{PAYMENT_METHOD_LABEL[p.method]}</td>
-                          <td className="px-5 py-2.5 text-right font-semibold text-wood-deep">
+                          <td className="whitespace-nowrap px-4 py-2.5 text-ink-soft">{formatTime(p.paidAt)}</td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-ink-soft">{channelLabel(p)}</td>
+                          <td className="break-words px-4 py-2.5 text-ink">{serviceLabel(p)}</td>
+                          <td className="px-4 py-2.5 text-ink-soft">{PAYMENT_METHOD_LABEL[p.method]}</td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-wood-deep">
                             {formatRupiah(p.totalAmount)}
                             {p.commission != null && (
                               <span className="block text-xs font-normal text-ink-faint">Komisi {formatRupiah(p.commission)}</span>

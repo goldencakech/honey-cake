@@ -192,6 +192,10 @@ class OrderService
             if (($order['needsApproval'] ?? false) && $status !== Status::ORDER_CANCELLED) {
                 throw new ApiException(409, 'INVALID_TRANSITION', 'Pesanan ini menunggu persetujuan staf.');
             }
+            // Bungkus/online diserahkan lewat handover() (cek kode ambil), bukan "diantar ke meja".
+            if ($status === Status::ORDER_DELIVERED && ! self::isDineIn($order)) {
+                throw new ApiException(409, 'INVALID_TRANSITION', 'Pesanan bungkus/online diselesaikan lewat aksi serah terima.');
+            }
             if ($status === Status::ORDER_CANCELLED) {
                 $session = $this->sessions->findOrFail($order['sessionId'], $tx);
                 if (TableSessionService::isPaid($session)) {
@@ -213,6 +217,46 @@ class OrderService
 
             return array_merge($order, $changes);
         });
+    }
+
+    /**
+     * Serah terima pesanan tanpa meja: bungkus diambil pelanggan, online diserahkan ke driver.
+     * Hanya READY -> DELIVERED. Tidak membaca/mengubah sesi, pembayaran, shift, atau laporan,
+     * sehingga boleh sebelum maupun sesudah lunas (sesi online sudah CLOSED sejak dibuat).
+     * Bila kode ambil dikirim untuk pesanan bungkus, harus cocok.
+     */
+    public function handover(string $orderId, ?string $pickupCode, AuthContext $auth): array
+    {
+        return $this->db->transaction(function (Transaction $tx) use ($orderId, $pickupCode, $auth) {
+            $order = $this->orders->findOrFail($orderId, $tx, 'Pesanan tidak ditemukan.');
+            if (self::isDineIn($order)) {
+                throw new ApiException(409, 'INVALID_TRANSITION', 'Pesanan makan di tempat ditandai diantar oleh pelayan.');
+            }
+            if ($order['orderStatus'] !== Status::ORDER_READY) {
+                throw ApiException::invalidTransition($order['orderStatus'], Status::ORDER_DELIVERED);
+            }
+
+            $code = $pickupCode === null ? '' : strtoupper(trim($pickupCode));
+            if ($code !== '' && $order['channel'] === Status::CHANNEL_TAKEAWAY && $code !== strtoupper((string) ($order['pickupCode'] ?? ''))) {
+                throw new ApiException(422, 'PICKUP_CODE_MISMATCH', 'Kode ambil tidak cocok dengan pesanan ini.', [
+                    'pickupCode' => ['Kode ambil tidak cocok.'],
+                ]);
+            }
+
+            $now = CarbonImmutable::now();
+            $history = $order['statusHistory'] ?? [];
+            $history[] = ['status' => Status::ORDER_DELIVERED, 'at' => $now, 'by' => $auth->userId];
+
+            $changes = ['orderStatus' => Status::ORDER_DELIVERED, 'statusHistory' => $history, 'handedOverAt' => $now, 'updatedAt' => $now];
+            $tx->update('orders', $orderId, $changes);
+
+            return array_merge($order, $changes);
+        });
+    }
+
+    public static function isDineIn(array $order): bool
+    {
+        return ($order['channel'] ?? Status::CHANNEL_DINE_IN) === Status::CHANNEL_DINE_IN;
     }
 
     /** Persetujuan Waiter untuk pesanan pertama (mitigasi penyalahgunaan QR). */

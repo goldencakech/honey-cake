@@ -50,6 +50,14 @@ class OrderController extends Controller
         return ApiResponse::ok($this->orders->changeStatus($id, $request->validated('status'), $this->auth($request)));
     }
 
+    /** Serah terima bungkus (diambil pelanggan) / online (diserahkan ke driver). */
+    public function handover(Request $request, string $id): JsonResponse
+    {
+        $data = $request->validate(['pickupCode' => ['sometimes', 'nullable', 'string', 'max:12']]);
+
+        return ApiResponse::ok($this->orders->handover($id, $data['pickupCode'] ?? null, $this->auth($request)));
+    }
+
     public function cancel(Request $request, string $id): JsonResponse
     {
         return ApiResponse::ok($this->orders->changeStatus($id, Status::ORDER_CANCELLED, $this->auth($request)));

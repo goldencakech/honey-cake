@@ -8,6 +8,7 @@ import {
   POLL_INTERVAL,
   errorMessage,
   formatTime,
+  handoverLabel,
   serviceLabel,
   timeAgo,
   type Menu,
@@ -57,6 +58,15 @@ export function KitchenPage() {
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
+  // Bungkus diambil pelanggan / online diserahkan ke driver: READY -> DELIVERED, kartu hilang dari papan.
+  const handover = useMutation({
+    mutationFn: (order: Order) => api.patch(`/orders/${order.id}/handover`, {}),
+    onSuccess: (_, order) => {
+      toast.success(`${serviceLabel(order)} · ${handoverLabel(order)}`);
+      refresh();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   const approve = useMutation({
     mutationFn: (order: Order) => api.patch(`/orders/${order.id}/approve`),
     onSuccess: () => {
@@ -75,8 +85,9 @@ export function KitchenPage() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const canAdvance = (status: OrderStatus) =>
-    role === 'admin' || (status === 'READY' ? role === 'waiter' : role === 'kitchen' || role === 'waiter');
+  // Dine-in READY hanya diantar pelayan; bungkus/online boleh diserahkan dapur maupun pelayan.
+  const canAdvance = (order: Order) =>
+    role === 'admin' || (order.orderStatus === 'READY' && !isPickup(order) ? role === 'waiter' : role === 'kitchen' || role === 'waiter');
   const canApprove = role === 'admin' || role === 'waiter';
   const canManageStock = role === 'admin' || role === 'kitchen';
 
@@ -168,7 +179,17 @@ export function KitchenPage() {
                           )
                         ) : (
                           next &&
-                          canAdvance(order.orderStatus) && (
+                          canAdvance(order) &&
+                          (isPickup(order) && order.orderStatus === 'READY' ? (
+                            <Button
+                              size="sm"
+                              block
+                              loading={handover.isPending && handover.variables?.id === order.id}
+                              onClick={() => handover.mutate(order)}
+                            >
+                              {handoverLabel(order)}
+                            </Button>
+                          ) : (
                             <Button
                               size="sm"
                               variant={order.orderStatus === 'PREPARING' ? 'olive' : 'primary'}
@@ -176,10 +197,9 @@ export function KitchenPage() {
                               loading={advance.isPending && advance.variables?.order.id === order.id}
                               onClick={() => advance.mutate({ order, status: next })}
                             >
-                              {isPickup(order) && order.orderStatus === 'READY' ? 'Sudah diambil' :
-                                isPickup(order) && order.orderStatus === 'PREPARING' ? 'Siap diambil' : ACTION_LABEL[order.orderStatus]}
+                              {isPickup(order) && order.orderStatus === 'PREPARING' ? 'Siap diambil' : ACTION_LABEL[order.orderStatus]}
                             </Button>
-                          )
+                          ))
                         )}
                         {order.orderStatus !== 'READY' && (
                           <Button

@@ -32,6 +32,11 @@ export function isPickup(location: ServiceLocation): boolean {
   return location.channel === 'TAKEAWAY' || location.channel === 'ONLINE';
 }
 
+/** Label aksi serah terima pesanan pickup yang sudah READY. */
+export function handoverLabel(location: ServiceLocation): string {
+  return location.channel === 'ONLINE' ? 'Diserahkan ke driver' : 'Sudah diambil';
+}
+
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return '-';
   return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });

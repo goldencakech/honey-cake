@@ -17,7 +17,7 @@ export function Modal({
   onClose: () => void;
   title: ReactNode;
   description?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   footer?: ReactNode;
   size?: 'sm' | 'md' | 'lg';
 }) {
@@ -34,6 +34,7 @@ export function Modal({
   }, [open, onClose]);
 
   if (!open) return null;
+  const hasBody = children != null && children !== false && children !== '';
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
@@ -57,8 +58,9 @@ export function Modal({
             <X className="size-5" />
           </IconButton>
         </div>
-        <div className="overflow-y-auto px-6 py-5">{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-beige px-6 py-4">{footer}</div>}
+        {/* Dialog konfirmasi tanpa isi: jangan render area body kosong. */}
+        {hasBody && <div className="overflow-y-auto px-6 py-5">{children}</div>}
+        {footer && <div className={cn('flex flex-wrap justify-end gap-2 px-6 py-4', hasBody && 'border-t border-beige')}>{footer}</div>}
       </div>
     </div>,
     document.body,

@@ -1,12 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { PAYMENT_METHOD_LABEL, POLL_INTERVAL, errorMessage, formatDate, formatRupiah, serviceLabel, type CashierShift, type ExpenseMethod, type Payment, type ShiftExpense, type ShiftPeriod } from '@honeycake/shared';
+import { PAYMENT_METHOD_LABEL, POLL_INTERVAL, SHIFT_PERIOD_LABEL as PERIOD_LABEL, errorMessage, formatDate, formatRupiah, serviceLabel, type CashierShift, type ExpenseMethod, type Payment, type ShiftExpense, type ShiftPeriod } from '@honeycake/shared';
 import { Button, Card, Input, PageLoader, Select, toast } from '@honeycake/shared/ui';
 import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useAuthStore } from '../stores/auth';
-
-const PERIOD_LABEL: Record<ShiftPeriod, string> = { MORNING: 'Pagi', NIGHT: 'Malam' };
 
 interface ShiftDetails {
   shift: CashierShift;

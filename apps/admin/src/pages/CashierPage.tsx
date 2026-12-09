@@ -14,6 +14,7 @@ import {
   Landmark,
   Link2,
   Package,
+  PackageCheck,
   Plus,
   ReceiptText,
   RotateCcw,
@@ -25,14 +26,18 @@ import {
   PAYMENT_METHOD_LABEL,
   PLATFORM_LABEL,
   POLL_INTERVAL,
+  SHIFT_PERIOD_LABEL,
   errorMessage,
   formatRupiah,
   formatTime,
+  handoverLabel,
+  isPickup,
   serviceLabel,
   timeAgo,
   type CashierOrderResult,
   type CashierPaymentMethod,
   type CashierShift,
+  type Order,
   type SessionWithBill,
 } from '@honeycake/shared';
 import { Button, Card, EmptyState, OrderStatusBadge, PageLoader, cn, toast } from '@honeycake/shared/ui';
@@ -53,7 +58,15 @@ const METHOD_ICON: Record<CashierPaymentMethod, typeof Landmark> = {
 const isCashierMethod = (m: string | null | undefined): m is CashierPaymentMethod =>
   (CASHIER_PAYMENT_METHODS as string[]).includes(m ?? '');
 
-type PaymentConfirmation = { bill: SessionWithBill; method: CashierPaymentMethod; shiftId: string };
+type PaymentConfirmation = { bill: SessionWithBill; method: CashierPaymentMethod; shift: CashierShift };
+
+/** Teks dialog konfirmasi: pembayaran selalu masuk ke shift aktif milik kasir (tidak ada pilihan shift). */
+function paymentNote({ bill, method, shift }: PaymentConfirmation): string {
+  const where = `Shift ${SHIFT_PERIOD_LABEL[shift.period]} · dibuka ${shift.openedByName} ${formatTime(shift.openedAt)}`;
+  return `${formatRupiah(bill.total)} via ${PAYMENT_METHOD_LABEL[method]}. ${
+    method === 'CASH' ? `Pembayaran tunai masuk ke ${where}.` : `Dicatat sebagai non-tunai di ${where}.`
+  }`;
+}
 
 export function CashierPage() {
   const now = useNow();
@@ -78,6 +91,13 @@ export function CashierPage() {
   });
   const activeShift = shift.data;
   const ownsShift = !!activeShift && activeShift.openedBy === userId;
+  // Bungkus/online yang sudah siap (lunas maupun belum) menunggu diambil pelanggan / driver.
+  const ready = useQuery({
+    queryKey: ['orders', 'handover'],
+    queryFn: () => api.page<Order>('/orders', { status: 'READY', limit: 50 }),
+    refetchInterval: POLL_INTERVAL,
+  });
+  const readyPickups = (ready.data?.items ?? []).filter(isPickup);
 
   const list = useMemo(
     () =>
@@ -104,8 +124,8 @@ export function CashierPage() {
   };
 
   const close = useMutation({
-    mutationFn: ({ bill, method, shiftId }: PaymentConfirmation) =>
-      api.post(`/sessions/${bill.id}/close`, { paymentMethod: method, shiftId, expectedTotal: bill.total }),
+    mutationFn: ({ bill, method, shift }: PaymentConfirmation) =>
+      api.post(`/sessions/${bill.id}/close`, { paymentMethod: method, shiftId: shift.id, expectedTotal: bill.total }),
     onSuccess: (_, { bill }) => done(`Pembayaran dikonfirmasi · ${serviceLabel(bill)}.`),
     onError: (e) => {
       toast.error(errorMessage(e));
@@ -127,6 +147,28 @@ export function CashierPage() {
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
+
+  // Serah terima tidak mengubah tagihan/pembayaran; hanya status pesanan.
+  const handover = useMutation({
+    mutationFn: (order: Order) => api.patch(`/orders/${order.id}/handover`, {}),
+    onSuccess: (_, order) => {
+      toast.success(`${serviceLabel(order)} · ${handoverLabel(order)}`);
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const handoverButton = (order: Order) => (
+    <Button
+      size="sm"
+      variant="secondary"
+      icon={<PackageCheck className="size-4" />}
+      loading={handover.isPending && handover.variables?.id === order.id}
+      onClick={() => handover.mutate(order)}
+    >
+      {handoverLabel(order)}
+    </Button>
+  );
 
   const created = ({ session, payment }: CashierOrderResult) => {
     setCreating(false);
@@ -161,6 +203,26 @@ export function CashierPage() {
             `Shift aktif dimiliki ${activeShift.openedByName}. Lakukan serah terima sebelum menerima pembayaran.` :
             'Buka shift sebelum mengonfirmasi pembayaran.'}{' '}
           <Link className="font-semibold text-wood underline" to="/shifts">Buka Shift Kasir</Link>
+        </Card>
+      )}
+
+      {readyPickups.length > 0 && (
+        <Card className="mb-5 p-4">
+          <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-wood-dark">
+            <PackageCheck className="size-4 text-olive" />
+            Siap diserahkan · {readyPickups.length} pesanan bungkus/online
+          </p>
+          <ul className="divide-y divide-beige">
+            {readyPickups.map((order) => (
+              <li key={order.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <span className="min-w-0 text-sm">
+                  <span className="font-medium text-wood-deep">{serviceLabel(order)}</span>
+                  <span className="text-ink-faint"> · siap {timeAgo(order.updatedAt ?? order.createdAt, now)}</span>
+                </span>
+                {handoverButton(order)}
+              </li>
+            ))}
+          </ul>
         </Card>
       )}
 
@@ -207,7 +269,7 @@ export function CashierPage() {
                     <p className="text-xs text-ink-faint">{s.billRequestedAt && timeAgo(s.billRequestedAt, now)}</p>
                     {s.undeliveredCount > 0 && (
                       <span className="mt-1 inline-block rounded-full bg-terracotta-soft px-2 py-0.5 text-[11px] text-terracotta">
-                        {s.undeliveredCount} belum diantar
+                        {s.undeliveredCount} {isPickup(s) ? 'belum diserahkan' : 'belum diantar'}
                       </span>
                     )}
                   </div>
@@ -247,7 +309,10 @@ export function CashierPage() {
                         <span className="text-sm font-semibold text-wood-dark">
                           Pesanan #{selected.orders.length - i} · {formatTime(order.createdAt)}
                         </span>
-                        <OrderStatusBadge status={order.orderStatus} />
+                        <span className="flex items-center gap-2">
+                          {isPickup(order) && order.orderStatus === 'READY' && handoverButton(order)}
+                          <OrderStatusBadge status={order.orderStatus} />
+                        </span>
                       </div>
                       <OrderItems items={order.orderItems} showPrice />
                     </div>
@@ -280,7 +345,7 @@ export function CashierPage() {
                         </div>
                       </div>
                       <Button size="lg" variant="olive" block disabled={!ownsShift} icon={<CheckCircle2 className="size-5" />}
-                        onClick={() => activeShift && setPayment({ bill: selected, method, shiftId: activeShift.id })}>
+                        onClick={() => activeShift && setPayment({ bill: selected, method, shift: activeShift })}>
                         Konfirmasi & Tutup
                       </Button>
                       <Button variant="danger" block icon={<XCircle className="size-4" />} onClick={() => setCancelling(selected)}>
@@ -295,7 +360,7 @@ export function CashierPage() {
                     <>
                       <p className="text-sm text-ink-soft">Pelanggan akan membayar tunai langsung di kasir.</p>
                       <Button size="lg" variant="olive" block disabled={!ownsShift} icon={<CheckCircle2 className="size-5" />}
-                        onClick={() => activeShift && setPayment({ bill: selected, method: 'CASH', shiftId: activeShift.id })}>
+                        onClick={() => activeShift && setPayment({ bill: selected, method: 'CASH', shift: activeShift })}>
                         Konfirmasi & Tutup
                       </Button>
                       <Button variant="secondary" block icon={<RotateCcw className="size-4" />} onClick={() => setReopening(selected)}>
@@ -317,7 +382,7 @@ export function CashierPage() {
         open={!!payment}
         onClose={() => setPayment(null)}
         title={payment ? `Konfirmasi pembayaran · ${serviceLabel(payment.bill)}` : 'Konfirmasi pembayaran'}
-        description={payment ? `${formatRupiah(payment.bill.total)} via ${PAYMENT_METHOD_LABEL[payment.method]}. Pembayaran masuk ke shift yang dipilih.` : undefined}
+        description={payment ? paymentNote(payment) : undefined}
         confirmLabel="Konfirmasi & Tutup"
         tone="olive"
         loading={close.isPending}
