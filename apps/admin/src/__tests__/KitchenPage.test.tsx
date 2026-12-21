@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Order, Role } from '@honeycake/shared';
@@ -57,11 +57,15 @@ describe('KitchenPage serah terima bungkus/online', () => {
 
     items = [ONLINE, DINE_IN];
     await userEvent.click(screen.getByRole('button', { name: 'Sudah diambil' }));
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orders/o1/handover', {}));
+    let dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Sudah diambil' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orders/o1/handover', { pickupCode: 'AB12CD' }));
     // Setelah serah terima papan dimuat ulang dan kartu bungkus hilang.
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Sudah diambil' })).not.toBeInTheDocument());
 
     await userEvent.click(screen.getByRole('button', { name: 'Diserahkan ke driver' }));
+    dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Diserahkan ke driver' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orders/o2/handover', {}));
     expect(api.patch).not.toHaveBeenCalledWith(expect.stringContaining('/status'), expect.anything());
   });

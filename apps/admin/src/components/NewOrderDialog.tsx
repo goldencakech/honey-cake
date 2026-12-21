@@ -12,6 +12,7 @@ import {
   type OnlinePlatform,
 } from '@honeycake/shared';
 import { Button, Field, IconButton, Input, Modal, Select, cn } from '@honeycake/shared/ui';
+import { ConfirmDialog } from './ConfirmDialog';
 import { api } from '../lib/api';
 
 export type NewOrderType = CashierOrderInput['type'];
@@ -21,6 +22,7 @@ export interface Line {
   menu: Menu;
   quantity: number;
   variants: Record<string, string>;
+  notes?: string;
 }
 
 function defaultVariants(menu: Menu): Record<string, string> {
@@ -45,6 +47,7 @@ export function buildCashierOrder(
     menuId: l.menu.id,
     quantity: l.quantity,
     variants: Object.entries(l.variants).map(([name, label]) => ({ name, label })),
+    ...((l.notes ?? '').trim() ? { notes: (l.notes ?? '').trim() } : {}),
   }));
   const customerName = fields.customerName.trim() || undefined;
   if (type === 'TAKEAWAY') return { type, customerName, items };
@@ -82,6 +85,7 @@ export function NewOrderDialog({
   const [platform, setPlatform] = useState<OnlinePlatform>('GOFOOD');
   const [externalOrderId, setExternalOrderId] = useState('');
   const [commission, setCommission] = useState('');
+  const [confirmOnline, setConfirmOnline] = useState(false);
 
   const menus = useQuery({
     queryKey: ['menus', 'cashier'],
@@ -94,43 +98,60 @@ export function NewOrderDialog({
   }, [menus.data, search]);
   const total = lines.reduce((sum, l) => sum + linePrice(l), 0);
 
-  const reset = () => {
-    setLines([]);
-    setSearch('');
-    setCustomerName('');
-    setExternalOrderId('');
-    setCommission('');
-  };
-
   const create = useMutation({
     mutationFn: (body: CashierOrderInput) => api.post<CashierOrderResult>('/cashier/orders', body),
     onSuccess: (result) => {
       reset();
       onCreated(result);
     },
+    onError: () => setConfirmOnline(false),
   });
+
+  const reset = () => {
+    setType('TAKEAWAY');
+    setPlatform('GOFOOD');
+    setLines([]);
+    setSearch('');
+    setCustomerName('');
+    setExternalOrderId('');
+    setCommission('');
+    setConfirmOnline(false);
+    create.reset();
+  };
+
+  const handleClose = () => {
+    reset();
+    onClose();
+  };
 
   const add = (menu: Menu) =>
     setLines((prev) => {
       const variants = defaultVariants(menu);
-      const existing = prev.find((l) => l.menu.id === menu.id && JSON.stringify(l.variants) === JSON.stringify(variants));
+      const existing = prev.find((l) => l.menu.id === menu.id && JSON.stringify(l.variants) === JSON.stringify(variants) && !(l.notes ?? ''));
       if (existing) return prev.map((l) => (l === existing ? { ...l, quantity: Math.min(50, l.quantity + 1) } : l));
-      return [...prev, { key: `${menu.id}-${Date.now()}`, menu, quantity: 1, variants }];
+      return [...prev, { key: `${menu.id}-${Date.now()}`, menu, quantity: 1, variants, notes: '' }];
     });
   const update = (key: string, change: Partial<Line>) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...change } : l)).filter((l) => l.quantity > 0));
 
   const onlineBlocked = type === 'ONLINE' && !shiftId;
+  const doSubmit = () =>
+    create.mutate(buildCashierOrder(type, lines, { customerName, platform, externalOrderId, commission, shiftId: shiftId ?? undefined }));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (lines.length === 0 || onlineBlocked) return;
-    create.mutate(buildCashierOrder(type, lines, { customerName, platform, externalOrderId, commission, shiftId: shiftId ?? undefined }));
+    if (type === 'ONLINE') {
+      setConfirmOnline(true);
+      return;
+    }
+    doSubmit();
   };
 
   return (
+    <>
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       size="lg"
       title="Pesanan Baru"
       description="Pesanan tanpa meja langsung masuk dapur tanpa persetujuan."
@@ -139,7 +160,7 @@ export function NewOrderDialog({
           <span className="mr-auto self-center text-sm text-ink-soft">
             Total <strong className="text-wood-deep">{formatRupiah(total)}</strong>
           </span>
-          <Button variant="secondary" onClick={onClose}>Batal</Button>
+          <Button variant="secondary" onClick={handleClose}>Batal</Button>
           <Button type="submit" form="new-order-form" loading={create.isPending} disabled={lines.length === 0 || onlineBlocked}>
             {type === 'ONLINE' ? 'Simpan & tandai lunas' : 'Kirim ke dapur'}
           </Button>
@@ -180,8 +201,8 @@ export function NewOrderDialog({
                   {ONLINE_PLATFORMS.map((p) => <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}
                 </Select>
               </Field>
-              <Field label="ID pesanan aplikasi" htmlFor="order-external-id" hint="Salin dari aplikasi merchant, mis. F-123456.">
-                <Input id="order-external-id" required maxLength={120} pattern="[A-Za-z0-9_.:\-]+" value={externalOrderId}
+              <Field label="ID pesanan aplikasi" htmlFor="order-external-id" hint="Salin dari aplikasi merchant, mis. #F-123456.">
+                <Input id="order-external-id" required maxLength={120} pattern="\s*[A-Za-z0-9_.:#\/\-]+\s*" value={externalOrderId}
                   onChange={(e) => setExternalOrderId(e.target.value)} />
               </Field>
               <Field label="Komisi platform (Rp, opsional)" htmlFor="order-commission" hint="Kosongkan bila belum tahu; bisa dilengkapi lewat impor CSV.">
@@ -243,6 +264,14 @@ export function NewOrderDialog({
                         ))}
                       </Select>
                     ))}
+                    <Input
+                      aria-label={`Catatan ${line.menu.name}`}
+                      placeholder="Catatan item (opsional, mis. less ice)"
+                      maxLength={200}
+                      className="mt-2 h-9 text-xs"
+                      value={line.notes ?? ''}
+                      onChange={(e) => update(line.key, { notes: e.target.value })}
+                    />
                     <div className="mt-2 flex items-center gap-2">
                       <IconButton label={`Kurangi ${line.menu.name}`} className="size-8" onClick={() => update(line.key, { quantity: line.quantity - 1 })}>
                         <Minus className="size-4" />
@@ -265,5 +294,16 @@ export function NewOrderDialog({
         {create.isError && <p role="alert" className="text-sm text-terracotta">{errorMessage(create.error)}</p>}
       </form>
     </Modal>
+    <ConfirmDialog
+      open={confirmOnline}
+      onClose={() => setConfirmOnline(false)}
+      title={`Simpan pesanan ${PLATFORM_LABEL[platform]}?`}
+      description={`ID ${externalOrderId.trim().toUpperCase()} · ${formatRupiah(total)}. Pesanan langsung masuk dapur dan tercatat lunas via platform di shift aktif.`}
+      confirmLabel="Ya, simpan & tandai lunas"
+      tone="olive"
+      loading={create.isPending}
+      onConfirm={doSubmit}
+    />
+    </>
   );
 }

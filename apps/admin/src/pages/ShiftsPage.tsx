@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PAYMENT_METHOD_LABEL, POLL_INTERVAL, SHIFT_PERIOD_LABEL as PERIOD_LABEL, errorMessage, formatDate, formatRupiah, serviceLabel, type CashierShift, type ExpenseMethod, type Payment, type ShiftExpense, type ShiftPeriod } from '@honeycake/shared';
 import { Button, Card, Input, PageLoader, Select, toast } from '@honeycake/shared/ui';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useAuthStore } from '../stores/auth';
@@ -14,7 +15,24 @@ interface ShiftDetails {
 
 export function ShiftsPage() {
   const user = useAuthStore((state) => state.user);
+  const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
+  const [voiding, setVoiding] = useState<Payment | null>(null);
+  const voidOrder = useMutation({
+    mutationFn: (payment: Payment) => api.post(`/cashier/orders/${payment.sessionId}/void`, {}),
+    onSuccess: (_, payment) => {
+      setVoiding(null);
+      queryClient.invalidateQueries({ queryKey: ['shifts'] });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['reports'] });
+      toast.success(`Pesanan online dibatalkan · ${serviceLabel(payment)}`);
+    },
+    onError: (error) => {
+      setVoiding(null);
+      toast.error(errorMessage(error));
+    },
+  });
   const active = useQuery({
     queryKey: ['shifts', 'current'],
     queryFn: () => api.get<CashierShift | null>('/shifts/current'),
@@ -81,9 +99,16 @@ export function ShiftsPage() {
               {details.data.payments.length === 0 && <p className="text-sm text-ink-faint">Belum ada pembayaran.</p>}
               <ul className="divide-y divide-beige">
                 {details.data.payments.map((payment) => (
-                  <li key={payment.id} className="flex justify-between gap-3 py-2 text-sm">
+                  <li key={payment.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <span>{serviceLabel(payment)} · {PAYMENT_METHOD_LABEL[payment.method]} · {formatDate(payment.paidAt, true)}</span>
-                    <strong className="shrink-0">{formatRupiah(payment.totalAmount)}</strong>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <strong>{formatRupiah(payment.totalAmount)}</strong>
+                      {payment.channel === 'ONLINE' && shift.status === 'OPEN' && canClose && (
+                        <Button size="sm" variant="danger" onClick={() => setVoiding(payment)}>
+                          Void
+                        </Button>
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -103,6 +128,16 @@ export function ShiftsPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={!!voiding}
+        onClose={() => setVoiding(null)}
+        title={voiding ? `Void pesanan online · ${serviceLabel(voiding)}?` : 'Void pesanan online?'}
+        description="Pembayaran platform, laporan harian, dan ringkasan shift akan dibalik, serta pesanan di dapur dibatalkan (selama belum diserahkan ke driver)."
+        confirmLabel="Void pesanan"
+        tone="danger"
+        loading={voidOrder.isPending}
+        onConfirm={() => voiding && voidOrder.mutate(voiding)}
+      />
     </>
   );
 }

@@ -28,6 +28,25 @@ class DailyStatsRepository extends FirestoreRepository
         $tx->increment(self::COLLECTION, $date, ['date' => $date], $increments);
     }
 
+    /**
+     * Membalik agregat harian saat pesanan online di-void oleh kasir/admin.
+     *
+     * @param  array<string, int>  $itemCounts  menuId => jumlah yang dibatalkan
+     */
+    public function reverse(Transaction $tx, string $date, int $sales, array $itemCounts): void
+    {
+        $decrements = [
+            'totalSales' => -$sales,
+            'paidSessions' => -1,
+        ];
+
+        foreach ($itemCounts as $menuId => $qty) {
+            $decrements[FirestoreValue::fieldPath('itemCounts', (string) $menuId)] = -$qty;
+        }
+
+        $tx->increment(self::COLLECTION, $date, ['date' => $date], $decrements);
+    }
+
     /** @return array<string, array> tanggal => dokumen */
     public function forDates(array $dates): array
     {

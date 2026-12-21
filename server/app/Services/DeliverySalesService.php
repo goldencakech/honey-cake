@@ -69,9 +69,10 @@ class DeliverySalesService
 
                         continue;
                     }
+                    $baseGross = max((int) $payment['totalAmount'], $sale['gross']);
                     $tx->update('payments', $id, [
                         'commission' => $sale['deductions'],
-                        'netAmount' => (int) $payment['totalAmount'] - $sale['deductions'],
+                        'netAmount' => max(0, $baseGross - $sale['deductions']),
                         'settlement' => $settlement,
                         'reconciledAt' => $now,
                         'reconciledBy' => $staffId,
@@ -137,7 +138,7 @@ class DeliverySalesService
                 }
                 $row = array_combine(self::COLUMNS, array_map('trim', $values));
                 $validator = Validator::make($row, [
-                    'order_id' => ['required', 'regex:/^[A-Za-z0-9_.:-]{1,120}$/'],
+                    'order_id' => ['required', 'regex:/^[A-Za-z0-9_.:#\/-]{1,120}$/'],
                     'date' => 'required|date_format:Y-m-d',
                     'gross' => 'required|integer|between:1,1000000000',
                     'deductions' => 'required|integer|min:0|lte:gross',

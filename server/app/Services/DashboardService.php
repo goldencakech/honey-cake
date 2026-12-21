@@ -115,11 +115,13 @@ class DashboardService
 
             if ($channel === Status::CHANNEL_ONLINE && isset($byPlatform[$p['platform'] ?? ''])) {
                 $platform = &$byPlatform[$p['platform']];
+                $gross = isset($p['settlement']['gross']) ? max($amount, (int) $p['settlement']['gross']) : $amount;
                 $commission = (int) ($p['commission'] ?? 0);
+                $net = isset($p['netAmount']) ? max(0, (int) $p['netAmount']) : max(0, $gross - $commission);
                 $platform['count']++;
-                $platform['gross'] += $amount;
+                $platform['gross'] += $gross;
                 $platform['commission'] += $commission;
-                $platform['net'] += $amount - $commission;
+                $platform['net'] += $net;
                 // Komisi belum diketahui (belum diisi kasir / belum ada CSV).
                 $platform['unreconciled'] += ($p['commission'] ?? null) === null ? 1 : 0;
                 unset($platform);

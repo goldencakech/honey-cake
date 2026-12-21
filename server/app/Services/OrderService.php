@@ -215,6 +215,26 @@ class OrderService
             $changes = ['orderStatus' => $status, 'statusHistory' => $history, 'updatedAt' => $now];
             $tx->update('orders', $orderId, $changes);
 
+            // Bila semua pesanan pada sesi bungkus kasir dibatalkan dari dapur, tutup sesi agar tidak nyangkut Rp 0 di kasir.
+            if (
+                $status === Status::ORDER_CANCELLED
+                && isset($session)
+                && TableSessionService::isCashierOrder($session)
+                && $session['status'] === Status::SESSION_BILL_REQUESTED
+            ) {
+                $remaining = array_filter(
+                    $this->orders->forSession($session['id'], $tx),
+                    fn ($o) => $o['id'] !== $orderId && $o['orderStatus'] !== Status::ORDER_CANCELLED,
+                );
+                if ($remaining === []) {
+                    $tx->update('table_sessions', $session['id'], [
+                        'status' => Status::SESSION_CLOSED,
+                        'closedAt' => $now,
+                        'forceClosedBy' => $auth->userId,
+                    ]);
+                }
+            }
+
             return array_merge($order, $changes);
         });
     }
@@ -234,6 +254,12 @@ class OrderService
             }
             if ($order['orderStatus'] !== Status::ORDER_READY) {
                 throw ApiException::invalidTransition($order['orderStatus'], Status::ORDER_DELIVERED);
+            }
+            if ($order['channel'] === Status::CHANNEL_TAKEAWAY) {
+                $session = $this->sessions->findOrFail($order['sessionId'], $tx, 'Sesi tidak ditemukan.');
+                if (! TableSessionService::isPaid($session)) {
+                    throw new ApiException(409, 'SESSION_NOT_PAID', 'Pesanan bungkus belum dibayar. Konfirmasi pembayaran di kasir sebelum serah terima.');
+                }
             }
 
             $code = $pickupCode === null ? '' : strtoupper(trim($pickupCode));

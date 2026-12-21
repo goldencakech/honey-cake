@@ -109,6 +109,7 @@ Route::prefix('v1')->group(function () {
             // Pesanan tanpa meja: bungkus & aplikasi online (GoFood/GrabFood/ShopeeFood)
             Route::post('cashier/orders', [CashierOrderController::class, 'store']);
             Route::post('cashier/orders/{id}/cancel', [CashierOrderController::class, 'cancel']);
+            Route::post('cashier/orders/{id}/void', [CashierOrderController::class, 'void']);
             Route::get('shifts',[ShiftController::class, 'index']);
             Route::get('shifts/current', [ShiftController::class, 'current']);
             Route::get('shifts/{id}', [ShiftController::class, 'show']);

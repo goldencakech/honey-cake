@@ -77,6 +77,7 @@ export function CashierPage() {
   const [payment, setPayment] = useState<PaymentConfirmation | null>(null);
   const [reopening, setReopening] = useState<SessionWithBill | null>(null);
   const [cancelling, setCancelling] = useState<SessionWithBill | null>(null);
+  const [handingOver, setHandingOver] = useState<Order | null>(null);
   const [creating, setCreating] = useState(false);
 
   const bills = useQuery({
@@ -106,6 +107,8 @@ export function CashierPage() {
       ),
     [bills.data],
   );
+  const unpaidSessionIds = useMemo(() => new Set(list.map((s) => s.id)), [list]);
+  const isOrderPaid = (order: Order) => order.channel === 'ONLINE' || !unpaidSessionIds.has(order.sessionId);
   const selected = list.find((s) => s.id === selectedId) ?? list[0] ?? null;
 
   useEffect(() => {
@@ -148,23 +151,33 @@ export function CashierPage() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  // Serah terima tidak mengubah tagihan/pembayaran; hanya status pesanan.
+  // Serah terima bungkus mewajibkan sudah lunas dan mengirim pickupCode untuk verifikasi.
   const handover = useMutation({
-    mutationFn: (order: Order) => api.patch(`/orders/${order.id}/handover`, {}),
+    mutationFn: (order: Order) =>
+      api.patch(
+        `/orders/${order.id}/handover`,
+        order.channel === 'TAKEAWAY' && order.pickupCode ? { pickupCode: order.pickupCode } : {},
+      ),
     onSuccess: (_, order) => {
+      setHandingOver(null);
       toast.success(`${serviceLabel(order)} · ${handoverLabel(order)}`);
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['sessions'] });
     },
-    onError: (e) => toast.error(errorMessage(e)),
+    onError: (e) => {
+      setHandingOver(null);
+      toast.error(errorMessage(e));
+    },
   });
-  const handoverButton = (order: Order) => (
+  const handoverButton = (order: Order, paid = isOrderPaid(order)) => (
     <Button
       size="sm"
       variant="secondary"
+      disabled={!paid}
+      title={paid ? undefined : 'Konfirmasi pembayaran terlebih dahulu sebelum serah terima'}
       icon={<PackageCheck className="size-4" />}
       loading={handover.isPending && handover.variables?.id === order.id}
-      onClick={() => handover.mutate(order)}
+      onClick={() => setHandingOver(order)}
     >
       {handoverLabel(order)}
     </Button>
@@ -213,15 +226,26 @@ export function CashierPage() {
             Siap diserahkan · {readyPickups.length} pesanan bungkus/online
           </p>
           <ul className="divide-y divide-beige">
-            {readyPickups.map((order) => (
-              <li key={order.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
-                <span className="min-w-0 text-sm">
-                  <span className="font-medium text-wood-deep">{serviceLabel(order)}</span>
-                  <span className="text-ink-faint"> · siap {timeAgo(order.updatedAt ?? order.createdAt, now)}</span>
-                </span>
-                {handoverButton(order)}
-              </li>
-            ))}
+            {readyPickups.map((order) => {
+              const paid = isOrderPaid(order);
+              return (
+                <li key={order.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                  <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                    <span className="font-medium text-wood-deep">{serviceLabel(order)}</span>
+                    <span
+                      className={cn(
+                        'rounded-full px-2 py-0.5 text-[11px] font-medium',
+                        paid ? 'bg-olive-soft text-olive-dark' : 'bg-terracotta-soft text-terracotta',
+                      )}
+                    >
+                      {paid ? 'Lunas' : 'Belum bayar'}
+                    </span>
+                    <span className="text-ink-faint">· siap {timeAgo(order.updatedAt ?? order.createdAt, now)}</span>
+                  </span>
+                  {handoverButton(order, paid)}
+                </li>
+              );
+            })}
           </ul>
         </Card>
       )}
@@ -344,7 +368,7 @@ export function CashierPage() {
                           })}
                         </div>
                       </div>
-                      <Button size="lg" variant="olive" block disabled={!ownsShift} icon={<CheckCircle2 className="size-5" />}
+                      <Button size="lg" variant="olive" block disabled={!ownsShift || selected.total <= 0} icon={<CheckCircle2 className="size-5" />}
                         onClick={() => activeShift && setPayment({ bill: selected, method, shift: activeShift })}>
                         Konfirmasi & Tutup
                       </Button>
@@ -401,11 +425,27 @@ export function CashierPage() {
         open={!!cancelling}
         onClose={() => setCancelling(null)}
         title={cancelling ? `Batalkan pesanan · ${serviceLabel(cancelling)}?` : 'Batalkan pesanan?'}
-        description="Pesanan yang belum siap dibatalkan di dapur dan tidak ada pembayaran yang dicatat."
+        description="Semua pesanan yang belum diserahkan dibatalkan di dapur dan tidak ada pembayaran yang dicatat."
         confirmLabel="Batalkan pesanan"
         tone="danger"
         loading={cancel.isPending}
         onConfirm={() => cancelling && cancel.mutate(cancelling)}
+      />
+      <ConfirmDialog
+        open={!!handingOver}
+        onClose={() => setHandingOver(null)}
+        title={handingOver ? (handingOver.channel === 'ONLINE' ? 'Serahkan ke driver?' : 'Konfirmasi serah terima bungkus?') : 'Serah terima'}
+        description={
+          handingOver
+            ? handingOver.channel === 'ONLINE'
+              ? `${serviceLabel(handingOver)} · Pastikan ID pesanan ${handingOver.externalOrderId ?? '-'} sesuai dengan driver.`
+              : `${serviceLabel(handingOver)} · Pastikan kode ambil ${handingOver.pickupCode ?? '-'} cocok sebelum diserahkan.`
+            : undefined
+        }
+        confirmLabel={handingOver ? handoverLabel(handingOver) : 'Konfirmasi'}
+        tone="olive"
+        loading={handover.isPending}
+        onConfirm={() => handingOver && handover.mutate(handingOver)}
       />
       <NewOrderDialog
         open={creating}

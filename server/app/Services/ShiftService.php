@@ -130,6 +130,25 @@ class ShiftService
         ]);
     }
 
+    /** Membalik pencatatan pembayaran pada shift saat transaksi online di-void. */
+    public function reversePayment(Transaction $tx, ?string $shiftId, string $method, int $amount): void
+    {
+        if (! $shiftId) {
+            return;
+        }
+        $shift = $tx->get(self::SHIFTS, $shiftId);
+        if (! $shift) {
+            return;
+        }
+        $sales = $shift['sales'];
+        $sales[$method] = max(0, ($sales[$method] ?? 0) - $amount);
+        $tx->update(self::SHIFTS, $shiftId, [
+            'sales' => $sales,
+            'paymentCount' => max(0, ((int) ($shift['paymentCount'] ?? 0)) - 1),
+            'expectedCash' => $shift['expectedCash'] - ($method === 'CASH' ? $amount : 0),
+        ]);
+    }
+
     public function addExpense(string $shiftId, AuthContext $staff, array $input): array
     {
         return $this->db->transaction(function (Transaction $tx) use ($shiftId, $staff, $input) {

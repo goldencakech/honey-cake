@@ -5,6 +5,7 @@ import {
   isPickup,
   ORDER_NEXT,
   ORDER_STATUS_LABEL,
+  PLATFORM_LABEL,
   POLL_INTERVAL,
   errorMessage,
   formatTime,
@@ -41,6 +42,7 @@ export function KitchenPage() {
   const queryClient = useQueryClient();
   const [stockOpen, setStockOpen] = useState(false);
   const [cancelling, setCancelling] = useState<Order | null>(null);
+  const [handingOver, setHandingOver] = useState<Order | null>(null);
 
   const orders = useQuery({
     queryKey: ['orders', 'kitchen'],
@@ -60,12 +62,20 @@ export function KitchenPage() {
   });
   // Bungkus diambil pelanggan / online diserahkan ke driver: READY -> DELIVERED, kartu hilang dari papan.
   const handover = useMutation({
-    mutationFn: (order: Order) => api.patch(`/orders/${order.id}/handover`, {}),
+    mutationFn: (order: Order) =>
+      api.patch(
+        `/orders/${order.id}/handover`,
+        order.channel === 'TAKEAWAY' && order.pickupCode ? { pickupCode: order.pickupCode } : {},
+      ),
     onSuccess: (_, order) => {
+      setHandingOver(null);
       toast.success(`${serviceLabel(order)} · ${handoverLabel(order)}`);
       refresh();
     },
-    onError: (e) => toast.error(errorMessage(e)),
+    onError: (e) => {
+      setHandingOver(null);
+      toast.error(errorMessage(e));
+    },
   });
   const approve = useMutation({
     mutationFn: (order: Order) => api.patch(`/orders/${order.id}/approve`),
@@ -145,11 +155,30 @@ export function KitchenPage() {
                     <Card key={order.id} className={cn('animate-fade-in p-4', waitingApproval && 'border-dashed border-honey')}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="flex size-11 items-center justify-center rounded-xl bg-wood font-display text-lg font-semibold text-cream">
+                          <span
+                            className={cn(
+                              'flex size-11 items-center justify-center rounded-xl font-display text-lg font-semibold',
+                              order.channel === 'TAKEAWAY'
+                                ? 'bg-honey text-wood-deep'
+                                : order.channel === 'ONLINE'
+                                  ? 'bg-olive text-cream'
+                                  : 'bg-wood text-cream',
+                            )}
+                          >
                             {order.channel === 'TAKEAWAY' ? <Package className="size-5" /> : order.channel === 'ONLINE' ? <Bike className="size-5" /> : order.tableNumber}
                           </span>
                           <div>
-                            <p className="text-sm font-semibold text-wood-deep">{serviceLabel(order)}</p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="text-sm font-semibold text-wood-deep">{serviceLabel(order)}</p>
+                              {order.channel === 'TAKEAWAY' && (
+                                <span className="rounded-full bg-honey-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-wood-dark">Bungkus</span>
+                              )}
+                              {order.channel === 'ONLINE' && (
+                                <span className="rounded-full bg-olive-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-olive-dark">
+                                  {order.platform ? PLATFORM_LABEL[order.platform] : 'Online'}
+                                </span>
+                              )}
+                            </div>
                             <p className="text-xs text-ink-faint">
                               {formatTime(order.createdAt)} · {timeAgo(order.createdAt, now)}
                             </p>
@@ -185,7 +214,7 @@ export function KitchenPage() {
                               size="sm"
                               block
                               loading={handover.isPending && handover.variables?.id === order.id}
-                              onClick={() => handover.mutate(order)}
+                              onClick={() => setHandingOver(order)}
                             >
                               {handoverLabel(order)}
                             </Button>
@@ -201,7 +230,7 @@ export function KitchenPage() {
                             </Button>
                           ))
                         )}
-                        {order.orderStatus !== 'READY' && (
+                        {order.orderStatus !== 'READY' && order.channel !== 'ONLINE' && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -234,6 +263,23 @@ export function KitchenPage() {
       >
         {cancelling && <OrderItems items={cancelling.orderItems} />}
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={!!handingOver}
+        onClose={() => setHandingOver(null)}
+        title={handingOver ? (handingOver.channel === 'ONLINE' ? 'Serahkan ke driver?' : 'Konfirmasi serah terima bungkus?') : 'Serah terima'}
+        description={
+          handingOver
+            ? handingOver.channel === 'ONLINE'
+              ? `${serviceLabel(handingOver)} · Pastikan ID pesanan ${handingOver.externalOrderId ?? '-'} sesuai dengan driver.`
+              : `${serviceLabel(handingOver)} · Pastikan kode ambil ${handingOver.pickupCode ?? '-'} cocok dan pembayaran sudah lunas.`
+            : undefined
+        }
+        confirmLabel={handingOver ? handoverLabel(handingOver) : 'Konfirmasi'}
+        tone="olive"
+        loading={handover.isPending}
+        onConfirm={() => handingOver && handover.mutate(handingOver)}
+      />
 
       {canManageStock && <StockDialog open={stockOpen} onClose={() => setStockOpen(false)} />}
     </>

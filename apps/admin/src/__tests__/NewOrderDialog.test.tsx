@@ -69,14 +69,18 @@ describe('NewOrderDialog', () => {
 
     await userEvent.click(screen.getByRole('radio', { name: /Online/ }));
     await userEvent.selectOptions(screen.getByLabelText('Platform'), 'SHOPEEFOOD');
-    await userEvent.type(screen.getByLabelText('ID pesanan aplikasi'), 'sp-77');
+    await userEvent.type(screen.getByLabelText('ID pesanan aplikasi'), ' #sp/77 ');
     await userEvent.type(screen.getByLabelText('Komisi platform (Rp, opsional)'), '6000');
     await userEvent.click(await screen.findByRole('button', { name: /Honey Cake/ }));
+    await userEvent.type(screen.getByLabelText('Catatan Honey Cake'), 'less ice');
     await userEvent.click(screen.getByRole('button', { name: 'Simpan & tandai lunas' }));
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ya, simpan & tandai lunas' }));
 
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     expect(api.post).toHaveBeenCalledWith('/cashier/orders', expect.objectContaining({
-      type: 'ONLINE', platform: 'SHOPEEFOOD', externalOrderId: 'SP-77', commission: 6000, shiftId: 'shift-1',
+      type: 'ONLINE', platform: 'SHOPEEFOOD', externalOrderId: '#SP/77', commission: 6000, shiftId: 'shift-1',
+      items: [expect.objectContaining({ menuId: 'm1', quantity: 1, notes: 'less ice' })],
     }));
   });
 

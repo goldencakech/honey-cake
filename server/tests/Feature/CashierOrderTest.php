@@ -132,4 +132,42 @@ class CashierOrderTest extends FeatureTestCase
         $session = $this->as($cashier)->getJson('/api/v1/sessions?status=CLOSED')->json('data.0.id');
         $this->assertError($this->as($cashier)->postJson("/api/v1/sessions/{$session}/reopen"), 409, 'INVALID_TRANSITION');
     }
+
+    public function test_qa_regressions_void_online_cancel_ready_auto_close_and_csv_markup(): void
+    {
+        $menu = $this->menu(['price' => 24000]);
+        $cashier = $this->staff('cashier')['token'];
+        $kitchen = $this->staff('kitchen')['token'];
+        $admin = $this->staff()['token'];
+        $shift = $this->as($cashier)->postJson('/api/v1/shifts', ['period' => 'MORNING', 'openingCash' => 100000])
+            ->assertCreated()->json('data.id');
+
+        // #5: Dapur membatalkan pesanan bungkus kasir -> sesi otomatis CLOSED (tidak nyangkut Rp 0 di BILL_REQUESTED).
+        $t1 = $this->as($cashier)->postJson(self::PATH, ['type' => 'TAKEAWAY', 'items' => [['menuId' => $menu['id'], 'quantity' => 1]]])->assertCreated();
+        $this->as($kitchen)->patchJson("/api/v1/orders/{$t1->json('data.order.id')}/cancel")->assertOk();
+        $this->as($cashier)->getJson('/api/v1/sessions?status=BILL_REQUESTED')->assertOk()->assertJsonCount(0, 'data');
+
+        // #6: Kasir membatalkan pesanan bungkus yang sudah READY -> order ikut CANCELLED (hilang dari dapur).
+        $t2 = $this->as($cashier)->postJson(self::PATH, ['type' => 'TAKEAWAY', 'items' => [['menuId' => $menu['id'], 'quantity' => 1]]])->assertCreated();
+        $t2Ord = $t2->json('data.order.id');
+        $this->as($kitchen)->patchJson("/api/v1/orders/{$t2Ord}/status", ['status' => 'PREPARING'])->assertOk();
+        $this->as($kitchen)->patchJson("/api/v1/orders/{$t2Ord}/status", ['status' => 'READY'])->assertOk();
+        $this->as($cashier)->postJson("/api/v1/cashier/orders/{$t2->json('data.session.id')}/cancel")->assertOk();
+        $this->as($kitchen)->getJson('/api/v1/orders?status=READY')->assertOk()->assertJsonCount(0, 'data');
+
+        // #2 & #9: Pesanan online dengan spasi + # + / diterima, lalu bisa di-void dan membalik stats + shift.
+        $on = $this->as($cashier)->postJson(self::PATH, $this->online('GOFOOD', '  #GF/2026-01  ', $menu['id'], 1, ['shiftId' => $shift]))->assertCreated();
+        $this->assertSame('#GF/2026-01', $on->json('data.order.externalOrderId'));
+        $this->as($cashier)->postJson("/api/v1/cashier/orders/{$on->json('data.session.id')}/void", ['reason' => 'Salah input'])->assertOk();
+        $this->as($kitchen)->getJson('/api/v1/orders?status=PENDING,PREPARING,READY')->assertOk()->assertJsonCount(0, 'data');
+        $this->as($cashier)->getJson('/api/v1/shifts/current')->assertOk()->assertJsonPath('data.sales.PLATFORM', 0)->assertJsonPath('data.paymentCount', 0);
+
+        // #4: CSV markup (gross > POS price, deductions > POS price) tidak menghasilkan netAmount negatif.
+        $today = now()->format('Y-m-d');
+        $csv = "order_id,date,gross,deductions\n#GF/MARKUP-1,{$today},120000,44000\n";
+        $this->as($admin)->postJson('/api/v1/reports/delivery/import', ['provider' => 'GOFOOD', 'csv' => $csv])->assertOk();
+        $mk = $this->as($cashier)->postJson(self::PATH, $this->online('GOFOOD', '#GF/MARKUP-1', $menu['id'], 1, ['shiftId' => $shift]))->assertCreated();
+        $this->assertSame(76000, $mk->json('data.payment.netAmount'));
+        $this->as($admin)->getJson("/api/v1/reports/daily?date={$today}")->assertOk()->assertJsonPath('data.byPlatform.GOFOOD.net', 76000);
+    }
 }

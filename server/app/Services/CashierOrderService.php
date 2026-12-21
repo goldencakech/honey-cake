@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\ApiException;
+use App\Repositories\DailyStatsRepository;
 use App\Repositories\OrderRepository;
 use App\Repositories\SessionRepository;
 use App\Support\AuthContext;
@@ -28,6 +29,8 @@ class CashierOrderService
         private readonly TableSessionService $tableSessions,
         private readonly SessionRepository $sessions,
         private readonly OrderRepository $orders,
+        private readonly ShiftService $shifts,
+        private readonly DailyStatsRepository $stats,
     ) {}
 
     /**
@@ -76,15 +79,27 @@ class CashierOrderService
 
         try {
             return $this->db->transaction(function (Transaction $tx) use ($staff, $input, $platform, $externalOrderId, $commission, $paymentId, $orderItems, $subtotal, $customerName) {
-                if ($tx->get('payments', $paymentId)) {
+                $existingPayment = $tx->get('payments', $paymentId);
+                if ($existingPayment && ($existingPayment['status'] ?? 'PAID') !== 'VOIDED') {
                     throw $this->duplicate($platform, $externalOrderId);
                 }
                 // Transaksi yang lebih dulu diimpor dari CSV dipindahkan ke pesanan kasir
                 // agar tidak tercatat dua kali; potongannya dipakai bila komisi belum diisi.
                 $imported = $tx->get(DeliverySalesService::COLLECTION, $paymentId);
+                $settlement = null;
                 if ($imported) {
                     $commission ??= (int) $imported['deductions'];
+                    $settlement = [
+                        'gross' => (int) $imported['gross'],
+                        'deductions' => (int) $imported['deductions'],
+                        'net' => (int) $imported['net'],
+                        'date' => $imported['date'],
+                    ];
                     $tx->delete(DeliverySalesService::COLLECTION, $paymentId);
+                }
+                $baseGross = $settlement ? max($subtotal, $settlement['gross']) : $subtotal;
+                if ($commission !== null && $commission > $baseGross) {
+                    throw ApiException::validation('Komisi tidak boleh melebihi total pesanan.', ['commission' => ['Komisi melebihi total pesanan.']]);
                 }
 
                 $now = CarbonImmutable::now();
@@ -100,11 +115,15 @@ class CashierOrderService
                     'paymentId' => $paymentId,
                 ]));
                 $order = $this->orderService->createOrder($tx, $session, $orderItems, $subtotal, false, $staff->userId, $now);
+                if ($existingPayment && ($existingPayment['status'] ?? null) === 'VOIDED') {
+                    $tx->delete('payments', $paymentId);
+                }
                 $payment = $this->tableSessions->settle(
                     $tx, $session, [$order], $staff->userId, Status::PAYMENT_PLATFORM, $input['shiftId'] ?? null, $now,
                     [
                         'commission' => $commission,
-                        'netAmount' => $commission === null ? null : $subtotal - $commission,
+                        'netAmount' => $commission === null ? null : max(0, $baseGross - $commission),
+                        'settlement' => $settlement,
                         'reconciledAt' => $imported ? $now : null,
                     ],
                     $paymentId,
@@ -123,7 +142,8 @@ class CashierOrderService
 
     /**
      * Membatalkan pesanan bungkus kasir yang belum dibayar (pelanggan batal).
-     * Pesanan yang belum siap dibatalkan, sesi ditutup tanpa pembayaran.
+     * Pesanan PENDING/PREPARING/READY dibatalkan agar tidak nyangkut di dapur;
+     * ditolak jika pesanan sudah DELIVERED.
      */
     public function cancel(string $sessionId, AuthContext $staff): array
     {
@@ -133,9 +153,16 @@ class CashierOrderService
                 throw new ApiException(409, 'INVALID_TRANSITION', 'Hanya pesanan bungkus kasir yang belum dibayar yang bisa dibatalkan.');
             }
 
+            $sessionOrders = $this->orders->forSession($sessionId, $tx);
+            foreach ($sessionOrders as $order) {
+                if ($order['orderStatus'] === Status::ORDER_DELIVERED) {
+                    throw new ApiException(409, 'ORDER_ALREADY_DELIVERED', 'Pesanan yang sudah diserahkan tidak bisa dibatalkan.');
+                }
+            }
+
             $now = CarbonImmutable::now();
-            foreach ($this->orders->forSession($sessionId, $tx) as $order) {
-                if (! Status::canTransitionOrder($order['orderStatus'], Status::ORDER_CANCELLED)) {
+            foreach ($sessionOrders as $order) {
+                if ($order['orderStatus'] === Status::ORDER_CANCELLED) {
                     continue;
                 }
                 $history = $order['statusHistory'] ?? [];
@@ -144,6 +171,79 @@ class CashierOrderService
             }
 
             $changes = ['status' => Status::SESSION_CLOSED, 'closedAt' => $now, 'forceClosedBy' => $staff->userId];
+            $tx->update('table_sessions', $sessionId, $changes);
+
+            return array_merge($session, $changes);
+        });
+    }
+
+    /**
+     * Void/pembatalan pesanan ONLINE (GoFood/GrabFood/ShopeeFood) yang belum diserahkan ke driver.
+     * Membalik pembayaran, agregat daily_stats, ringkasan shift, dan membatalkan pesanan di dapur.
+     */
+    public function voidOnline(string $sessionId, AuthContext $staff, ?string $reason = null): array
+    {
+        $cleanReason = $reason === null ? null : trim(strip_tags($reason));
+        $cleanReason = $cleanReason === '' ? null : $cleanReason;
+
+        return $this->db->transaction(function (Transaction $tx) use ($sessionId, $staff, $cleanReason) {
+            $session = $this->sessions->findOrFail($sessionId, $tx, 'Pesanan tidak ditemukan.');
+            if (
+                ! TableSessionService::isCashierOrder($session)
+                || ($session['channel'] ?? null) !== Status::CHANNEL_ONLINE
+                || ! TableSessionService::isPaid($session)
+                || ! empty($session['voidedAt'])
+            ) {
+                throw new ApiException(409, 'INVALID_TRANSITION', 'Hanya pesanan online aktif yang bisa di-void.');
+            }
+
+            $sessionOrders = $this->orders->forSession($sessionId, $tx);
+            foreach ($sessionOrders as $order) {
+                if ($order['orderStatus'] === Status::ORDER_DELIVERED) {
+                    throw new ApiException(409, 'ORDER_ALREADY_DELIVERED', 'Pesanan online yang sudah diserahkan ke driver tidak bisa dibatalkan.');
+                }
+            }
+
+            $paymentId = $session['paymentId'] ?? null;
+            $payment = $paymentId ? $tx->get('payments', $paymentId) : null;
+            if (! $payment || ($payment['status'] ?? 'PAID') !== 'PAID') {
+                throw new ApiException(409, 'INVALID_TRANSITION', 'Pembayaran pesanan online tidak ditemukan atau sudah dibatalkan.');
+            }
+
+            $now = CarbonImmutable::now();
+            $itemCounts = [];
+            foreach ($sessionOrders as $order) {
+                if ($order['orderStatus'] === Status::ORDER_CANCELLED) {
+                    continue;
+                }
+                foreach ($order['orderItems'] as $item) {
+                    $itemCounts[$item['menuId']] = ($itemCounts[$item['menuId']] ?? 0) + (int) $item['quantity'];
+                }
+                $history = $order['statusHistory'] ?? [];
+                $history[] = ['status' => Status::ORDER_CANCELLED, 'at' => $now, 'by' => $staff->userId];
+                $tx->update('orders', $order['id'], ['orderStatus' => Status::ORDER_CANCELLED, 'statusHistory' => $history, 'updatedAt' => $now]);
+            }
+
+            $total = (int) $payment['totalAmount'];
+            $paidAt = $payment['paidAt'] instanceof \DateTimeInterface
+                ? CarbonImmutable::instance($payment['paidAt'])->setTimezone(config('app.timezone'))
+                : $now;
+
+            $tx->update('payments', $paymentId, [
+                'status' => 'VOIDED',
+                'voidedAt' => $now,
+                'voidedBy' => $staff->userId,
+                'voidReason' => $cleanReason,
+            ]);
+            $this->shifts->reversePayment($tx, $payment['shiftId'] ?? null, $payment['method'], $total);
+            $this->stats->reverse($tx, $paidAt->format('Y-m-d'), $total, $itemCounts);
+
+            $changes = [
+                'forceClosedBy' => $staff->userId,
+                'voidedAt' => $now,
+                'voidedBy' => $staff->userId,
+                'voidReason' => $cleanReason,
+            ];
             $tx->update('table_sessions', $sessionId, $changes);
 
             return array_merge($session, $changes);

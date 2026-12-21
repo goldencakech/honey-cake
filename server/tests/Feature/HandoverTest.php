@@ -26,7 +26,8 @@ class HandoverTest extends FeatureTestCase
         $shift = $this->as($cashier)->postJson('/api/v1/shifts', ['period' => 'MORNING', 'openingCash' => 0])->assertCreated()->json('data.id');
         $takeaway = ['type' => 'TAKEAWAY', 'items' => [['menuId' => $menu['id'], 'quantity' => 1]]];
 
-        // Pesanan pertama: diserahkan sebelum dibayar, oleh dapur.
+        // Pesanan pertama: bungkus belum dibayar ditolak serah terima (409 SESSION_NOT_PAID),
+        // baru boleh diserahkan setelah lunas dengan kode ambil yang cocok.
         $first = $this->as($cashier)->postJson('/api/v1/cashier/orders', $takeaway)->assertCreated();
         $orderId = $first->json('data.order.id');
         $sessionId = $first->json('data.session.id');
@@ -37,22 +38,19 @@ class HandoverTest extends FeatureTestCase
         $this->assertError($this->as($kitchen)->patchJson($this->handover($orderId), ['pickupCode' => $code]), 409, 'INVALID_TRANSITION');
         $this->as($kitchen)->patchJson("/api/v1/orders/{$orderId}/status", ['status' => 'READY'])->assertOk();
 
-        // Bungkus tidak bisa ditandai "diantar ke meja" lewat endpoint status.
+        // Bungkus belum lunas tidak boleh diserahkan.
         $this->assertError($this->as($kitchen)->patchJson("/api/v1/orders/{$orderId}/status", ['status' => 'DELIVERED']), 409, 'INVALID_TRANSITION');
-        $this->assertError($this->as($kitchen)->patchJson($this->handover($orderId), ['pickupCode' => 'ZZZZZZ']), 422, 'PICKUP_CODE_MISMATCH');
+        $this->assertError($this->as($kitchen)->patchJson($this->handover($orderId), ['pickupCode' => $code]), 409, 'SESSION_NOT_PAID');
         $this->as($kitchen)->getJson("/api/v1/orders?status=READY")->assertOk()->assertJsonCount(1, 'data');
 
+        // Setelah dibayar, kode salah tetap 422 dan kode cocok berhasil DELIVERED.
+        $this->as($cashier)->postJson("/api/v1/sessions/{$sessionId}/close", ['shiftId' => $shift, 'paymentMethod' => 'CASH'])->assertOk();
+        $this->assertError($this->as($kitchen)->patchJson($this->handover($orderId), ['pickupCode' => 'ZZZZZZ']), 422, 'PICKUP_CODE_MISMATCH');
         $this->as($kitchen)->patchJson($this->handover($orderId), ['pickupCode' => strtolower($code)])->assertOk()
             ->assertJsonPath('data.orderStatus', 'DELIVERED')->assertJsonCount(4, 'data.statusHistory')
             ->assertJsonPath('data.statusHistory.3.status', 'DELIVERED');
         $this->assertError($this->as($kitchen)->patchJson($this->handover($orderId)), 409, 'INVALID_TRANSITION');
         $this->as($kitchen)->getJson('/api/v1/orders?status=PENDING,PREPARING,READY')->assertOk()->assertJsonCount(0, 'data');
-
-        // Tagihan tetap menunggu bayar, tanpa peringatan "belum diserahkan".
-        $this->as($cashier)->getJson("/api/v1/sessions/{$sessionId}")->assertOk()
-            ->assertJsonPath('data.status', 'BILL_REQUESTED')->assertJsonPath('data.total', 20000)
-            ->assertJsonPath('data.undeliveredCount', 0);
-        $this->as($cashier)->postJson("/api/v1/sessions/{$sessionId}/close", ['shiftId' => $shift, 'paymentMethod' => 'CASH'])->assertOk();
 
         // Pesanan kedua: dibayar dulu, lalu diserahkan kasir tanpa kode.
         $second = $this->as($cashier)->postJson('/api/v1/cashier/orders', $takeaway)->assertCreated();

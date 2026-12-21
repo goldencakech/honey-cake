@@ -30,4 +30,13 @@ class CashierOrderController extends Controller
     {
         return ApiResponse::ok(Presenter::session($this->cashierOrders->cancel($id, $this->auth($request))));
     }
+
+    public function void(Request $request, string $id): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['sometimes', 'nullable', 'string', 'max:200']]);
+
+        return ApiResponse::ok(Presenter::session(
+            $this->cashierOrders->voidOnline($id, $this->auth($request), $data['reason'] ?? null)
+        ));
+    }
 }

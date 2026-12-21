@@ -154,22 +154,30 @@ describe('CashierPage serah terima bungkus/online', () => {
     vi.mocked(api.get).mockReset().mockResolvedValue(null);
   });
 
-  it('bungkus READY punya tombol "Sudah diambil" dan online lunas "Diserahkan ke driver"', async () => {
-    const pickup = order({});
+  it('bungkus belum bayar ditahan, bungkus lunas kirim pickupCode, dan online konfirmasi sebelum serah terima', async () => {
+    const unpaidPickup = order({ id: 'o1', sessionId: 's1', pickupCode: 'AB12CD' });
+    const paidPickup = order({ id: 'o3', sessionId: 's8', pickupCode: 'XY99ZZ' });
     const online = order({ id: 'o2', sessionId: 's9', channel: 'ONLINE', platform: 'GOFOOD', externalOrderId: 'GF-77', pickupCode: null });
-    mockPages({ bills: [takeaway([pickup], 1)], ready: [pickup, online] });
+    mockPages({ bills: [takeaway([unpaidPickup], 1)], ready: [unpaidPickup, paidPickup, online] });
     renderCashier();
 
-    expect(await screen.findByText(/Siap diserahkan · 2 pesanan/)).toBeInTheDocument();
-    expect(screen.getByText(/1 pesanan belum diserahkan/)).toBeInTheDocument();
-    // Muncul di panel "Siap diserahkan" dan di detail tagihan.
-    expect(screen.getAllByRole('button', { name: 'Sudah diambil' })).toHaveLength(2);
+    expect(await screen.findByText(/Siap diserahkan · 3 pesanan/)).toBeInTheDocument();
+    expect(screen.getByText('Belum bayar')).toBeInTheDocument();
+    // Bungkus belum bayar dinonaktifkan; bungkus lunas aktif.
+    const pickupButtons = screen.getAllByRole('button', { name: 'Sudah diambil' });
+    expect(pickupButtons[0]).toBeDisabled();
+    expect(pickupButtons[1]).toBeEnabled();
 
     await userEvent.click(screen.getByRole('button', { name: 'Diserahkan ke driver' }));
+    let dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Diserahkan ke driver' }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orders/o2/handover', {}));
 
-    await userEvent.click(screen.getAllByRole('button', { name: 'Sudah diambil' })[1]);
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orders/o1/handover', {}));
+    await userEvent.click(pickupButtons[1]);
+    dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('XY99ZZ');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Sudah diambil' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orders/o3/handover', { pickupCode: 'XY99ZZ' }));
     expect(api.post).not.toHaveBeenCalled();
   });
 
