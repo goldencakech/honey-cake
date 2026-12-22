@@ -9,7 +9,7 @@ import {
   type CustomerSession,
   type PaymentMethod,
 } from '@honeycake/shared';
-import { Button, EmptyState, Modal, PageLoader, cn, toast } from '@honeycake/shared/ui';
+import { Button, EmptyState, LoadError, Modal, PageLoader, cn, toast } from '@honeycake/shared/ui';
 import { PageTitle } from '../components/PageTitle';
 import { StickyFooter } from '../components/StickyFooter';
 import { api } from '../lib/api';
@@ -31,7 +31,9 @@ export function BillPage() {
   const navigate = useNavigate();
   const session = useSessionStore((s) => s.session);
   const setSession = useSessionStore((s) => s.setSession);
-  const { data, isLoading } = useMyOrders();
+  const { data, isLoading, isFetching, isPaused, error, errorUpdateCount, refetch } = useMyOrders();
+  // Tetap dianggap gagal selama polling mencoba lagi, supaya layar tidak berkedip.
+  const failed = !data && (errorUpdateCount > 0 || isPaused);
   const [method, setMethod] = useState<PaymentMethod>('E_WALLET');
   const [confirming, setConfirming] = useState(false);
   const [returnStatus, setReturnStatus] = useState<string | null>(null);
@@ -80,6 +82,14 @@ export function BillPage() {
     refreshPayment.mutate();
   }, [location.search, navigate]);
 
+  if (failed) {
+    return (
+      <>
+        <PageTitle title="Tagihan" />
+        <LoadError title="Gagal memuat tagihan" error={error} retrying={isFetching} onRetry={() => refetch()} />
+      </>
+    );
+  }
   if (isLoading || !session) return <PageLoader />;
 
   const orders = (data?.orders ?? []).filter((o) => o.orderStatus !== 'CANCELLED');

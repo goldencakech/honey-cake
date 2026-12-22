@@ -11,17 +11,23 @@ export function LoadError({
   onRetry,
 }: {
   title: string;
-  /** null saat perangkat offline: permintaan ditahan, belum ada error dari server. */
+  /** null saat sedang mencoba lagi, atau saat perangkat offline (permintaan ditahan). */
   error: unknown;
   retrying: boolean;
   onRetry: () => void;
 }) {
+  const description = error
+    ? `${errorMessage(error)} Coba lagi sebentar.`
+    : retrying
+      ? 'Sedang menghubungi server…'
+      : 'Tidak ada koneksi internet. Coba lagi sebentar.';
+
   return (
     <div role="alert">
       <EmptyState
         icon={<WifiOff className="size-6" />}
         title={title}
-        description={`${error ? errorMessage(error) : 'Tidak ada koneksi internet.'} Coba lagi sebentar.`}
+        description={description}
         action={
           <Button variant="secondary" icon={<RefreshCw className="size-4" />} loading={retrying} onClick={onRetry}>
             Coba lagi
