@@ -142,6 +142,27 @@ Vitest + React Testing Library: store keranjang, kartu menu, dan form login.
 4. `php artisan honeycake:seed` (tanpa `--fresh`, yang hanya untuk emulator).
 5. Jalankan scheduler untuk merapikan sesi kedaluwarsa: `php artisan schedule:work`.
 
+## Deploy dengan Docker
+
+`compose.yaml` menjalankan `api` (Laravel + PHP-FPM), `scheduler` (sesi kedaluwarsa), dan `web` (Nginx: customer
+di port 8080, admin di port 8081, `/api/v1` diteruskan ke `api`). Data tetap di Firestore asli, jadi siapkan dulu
+langkah 1–3 pada bagian [Memakai Firestore asli](#memakai-firestore-asli).
+
+```bash
+bash docker/setup.sh    # membuat .env (menanyakan JSON Firebase dan kunci Midtrans), build, start, lalu cek
+sudo docker compose exec api php artisan honeycake:seed    # opsional, hanya untuk Firestore yang masih kosong
+```
+
+Nilai lain ada di `.env`; petunjuknya di [.env.example](.env.example).
+
+- **Memperbarui**: `git pull && sudo docker compose up -d --build`. Setelah mengubah `.env`: `sudo docker compose up -d`.
+- **Log**: `sudo docker compose logs -f api`.
+- **Akses publik**: secara bawaan port hanya terbuka di `127.0.0.1`. Untuk HTTPS dengan domain lewat Cloudflare Tunnel,
+  isi `TUNNEL_TOKEN`, arahkan domain customer ke `http://web:80` dan domain admin ke `http://web:81`, lalu jalankan
+  `sudo docker compose --profile tunnel up -d`. Sesuaikan juga `CUSTOMER_APP_URL`, `ADMIN_APP_URL`, dan
+  `MIDTRANS_NOTIFICATION_URL`.
+- Dokumentasi Swagger (`/api/documentation`) tidak dibuka lewat Nginx.
+
 ## Catatan implementasi
 
 - **Real-time**: memakai cadangan resmi dari SDS 3.6 — polling REST 5 detik (TanStack Query `refetchInterval`).
