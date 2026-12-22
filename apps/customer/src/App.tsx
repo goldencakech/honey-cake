@@ -10,11 +10,13 @@ import { GatePage } from './pages/GatePage';
 import { MenuDetailPage } from './pages/MenuDetailPage';
 import { MenuPage } from './pages/MenuPage';
 import { OrdersPage } from './pages/OrdersPage';
+import { closedPath } from './lib/paymentReturn';
 import { useSessionStore } from './stores/session';
 
 function RequireSession({ children }: { children: ReactElement }) {
   const token = useSessionStore((s) => s.token);
-  return token ? children : <Navigate to="/closed" replace />;
+  const location = useLocation();
+  return token ? children : <Navigate to={closedPath(location)} replace />;
 }
 
 /** Saat sesi berakhir (ditutup kasir / kedaluwarsa), arahkan ke /closed. */
@@ -27,9 +29,9 @@ function SessionWatcher() {
   useEffect(() => {
     if (!token && !location.pathname.startsWith('/t/') && location.pathname !== '/closed') {
       queryClient.clear();
-      navigate('/closed', { replace: true });
+      navigate(closedPath(location), { replace: true });
     }
-  }, [token, location.pathname, navigate, queryClient]);
+  }, [token, location.pathname, location.search, navigate, queryClient]);
 
   return null;
 }
