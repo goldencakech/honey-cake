@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AvailabilityRequest;
 use App\Http\Requests\MenuRequest;
+use App\OpenApi\DataResponse;
 use App\Services\MenuService;
 use App\Support\ApiResponse;
 use App\Support\Presenter;
@@ -30,24 +31,7 @@ class MenuController extends Controller
             new OA\Parameter(name: 'cursor', in: 'query', description: 'Cursor pagination', required: false, schema: new OA\Schema(type: 'string')),
         ],
         responses: [
-            new OA\Response(
-                response: 200,
-                description: 'Berhasil mengambil daftar menu',
-                content: new OA\JsonContent(
-                    properties: [
-                        new OA\Property(property: 'success', type: 'boolean', example: true),
-                        new OA\Property(
-                            property: 'data',
-                            properties: [
-                                new OA\Property(property: 'items', type: 'array', items: new OA\Items(type: 'object')),
-                                new OA\Property(property: 'nextCursor', type: 'string', nullable: true),
-                                new OA\Property(property: 'hasMore', type: 'boolean'),
-                            ],
-                            type: 'object'
-                        ),
-                    ]
-                )
-            ),
+            new DataResponse('Menu', 'Berhasil mengambil daftar menu', paged: true),
         ]
     )]
     public function index(Request $request): JsonResponse
@@ -76,16 +60,7 @@ class MenuController extends Controller
             new OA\Parameter(name: 'id', in: 'path', description: 'ID menu', required: true, schema: new OA\Schema(type: 'string')),
         ],
         responses: [
-            new OA\Response(
-                response: 200,
-                description: 'Data menu ditemukan',
-                content: new OA\JsonContent(
-                    properties: [
-                        new OA\Property(property: 'success', type: 'boolean', example: true),
-                        new OA\Property(property: 'data', type: 'object'),
-                    ]
-                )
-            ),
+            new DataResponse('Menu', 'Data menu ditemukan'),
             new OA\Response(response: 404, description: 'Menu tidak ditemukan'),
         ]
     )]
@@ -112,6 +87,7 @@ class MenuController extends Controller
                     new OA\Property(property: 'categoryId', type: 'string', example: 'cat_cake123'),
                     new OA\Property(property: 'imageUrl', type: 'string', nullable: true),
                     new OA\Property(property: 'isAvailable', type: 'boolean', default: true),
+                    new OA\Property(property: 'variants', type: 'array', items: new OA\Items(ref: '#/components/schemas/VariantGroup')),
                 ]
             )
         ),
@@ -147,6 +123,7 @@ class MenuController extends Controller
                     new OA\Property(property: 'categoryId', type: 'string'),
                     new OA\Property(property: 'imageUrl', type: 'string'),
                     new OA\Property(property: 'isAvailable', type: 'boolean'),
+                    new OA\Property(property: 'variants', type: 'array', items: new OA\Items(ref: '#/components/schemas/VariantGroup')),
                 ]
             )
         ),

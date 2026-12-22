@@ -24,7 +24,14 @@ use OpenApi\Attributes as OA;
     type: 'http',
     scheme: 'bearer',
     bearerFormat: 'JWT',
-    description: 'Gunakan token JWT untuk otorisasi (format: Bearer <token>)'
+    description: 'accessToken staff dari POST /v1/auth/login (tempel tokennya saja)'
+)]
+#[OA\SecurityScheme(
+    securityScheme: 'customerAuth',
+    type: 'http',
+    scheme: 'bearer',
+    bearerFormat: 'JWT',
+    description: 'accessToken pelanggan dari POST /v1/sessions/enter'
 )]
 abstract class Controller
 {
