@@ -5,6 +5,8 @@ export type OrderStatus = 'PENDING' | 'PREPARING' | 'READY' | 'DELIVERED' | 'CAN
 export type PaymentMethod = 'M_BANKING' | 'E_WALLET' | 'CASH' | 'PLATFORM';
 /** Metode yang dipilih pelanggan/kasir saat membayar di kafe. */
 export type CashierPaymentMethod = Exclude<PaymentMethod, 'PLATFORM'>;
+/** Pilihan di menu pembayaran kasir (bukan nilai yang disimpan di payments). */
+export type CashierPaymentOption = 'ONLINE' | 'CASH';
 export type OrderChannel = 'DINE_IN' | 'TAKEAWAY' | 'ONLINE';
 export type OnlinePlatform = 'GOFOOD' | 'GRABFOOD' | 'SHOPEEFOOD';
 
@@ -131,6 +133,13 @@ export interface OnlinePaymentSummary {
   providerOrderId: string | null;
   /** Hanya terisi selama status PENDING. */
   redirectUrl: string | null;
+  /** true bila dimulai kasir (bukan pilihan pelanggan), sehingga kasir boleh membatalkannya. */
+  startedByStaff?: boolean;
+}
+
+/** Jawaban POST /sessions/{id}/payment/refresh dan /cancel. NONE = tidak ada percobaan berjalan. */
+export interface OnlinePaymentStatus {
+  status: 'CREATING' | 'PENDING' | 'FAILED' | 'PAID' | 'NONE';
 }
 
 export interface SessionWithBill extends TableSession {

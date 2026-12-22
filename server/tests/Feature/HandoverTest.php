@@ -55,7 +55,10 @@ class HandoverTest extends FeatureTestCase
         // Pesanan kedua: dibayar dulu, lalu diserahkan kasir tanpa kode.
         $second = $this->as($cashier)->postJson('/api/v1/cashier/orders', $takeaway)->assertCreated();
         $secondOrder = $second->json('data.order.id');
-        $this->as($cashier)->postJson("/api/v1/sessions/{$second->json('data.session.id')}/close", ['shiftId' => $shift, 'paymentMethod' => 'E_WALLET'])->assertOk();
+        $midtrans = $this->fakeMidtrans();
+        $this->as($cashier)->postJson("/api/v1/sessions/{$second->json('data.session.id')}/payment")->assertOk();
+        $midtrans->status = 'settlement';
+        $this->as($cashier)->postJson("/api/v1/sessions/{$second->json('data.session.id')}/payment/refresh")->assertOk()->assertJsonPath('data.status', 'PAID');
         $this->ready($kitchen, $secondOrder);
 
         $before = $this->snapshot($cashier);

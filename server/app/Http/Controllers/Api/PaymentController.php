@@ -22,10 +22,22 @@ class PaymentController extends Controller
         return ApiResponse::ok($this->payments->refreshOnlinePayment($this->auth($request)->sessionId));
     }
 
-    /** Kasir membuat atau mengambil ulang link Midtrans untuk sesi BILL_REQUESTED. */
-    public function startForSession(string $id): JsonResponse
+    /** Kasir memulai atau mengambil ulang pembayaran Midtrans untuk sesi BILL_REQUESTED. */
+    public function startForSession(Request $request, string $id): JsonResponse
     {
-        return ApiResponse::ok($this->payments->startOnlinePayment($id));
+        return ApiResponse::ok($this->payments->startForStaff($id, $this->auth($request)->userId));
+    }
+
+    /** Kasir memeriksa status Midtrans; pelunasan langsung dicatat bila sudah settlement. */
+    public function refreshForSession(string $id): JsonResponse
+    {
+        return ApiResponse::ok($this->payments->refreshForStaff($id));
+    }
+
+    /** Kasir membatalkan pembayaran Midtrans yang ia mulai dan belum dibayar. */
+    public function cancelForSession(string $id): JsonResponse
+    {
+        return ApiResponse::ok($this->payments->cancelForStaff($id));
     }
 
     public function notification(Request $request): JsonResponse

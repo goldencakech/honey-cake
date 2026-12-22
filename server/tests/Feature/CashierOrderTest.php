@@ -34,10 +34,14 @@ class CashierOrderTest extends FeatureTestCase
         $this->as($table['customerToken'])->postJson('/api/v1/sessions/current/bill-request', ['paymentMethod' => 'CASH'])->assertOk();
         $this->as($cashier)->postJson("/api/v1/sessions/{$table['sessionId']}/close", ['shiftId' => $shift])->assertOk();
 
-        // Bungkus dari kasir, dibayar E-Wallet.
+        // Bungkus dari kasir, dibayar online (Midtrans); konfirmasi manual non-tunai ditolak.
+        $midtrans = $this->fakeMidtrans();
         $takeaway = $this->as($cashier)->postJson(self::PATH, ['type' => 'TAKEAWAY', 'items' => [['menuId' => $menu['id'], 'quantity' => 2]]])
             ->assertCreated()->json('data.session.id');
-        $this->as($cashier)->postJson("/api/v1/sessions/{$takeaway}/close", ['shiftId' => $shift, 'paymentMethod' => 'E_WALLET'])->assertOk();
+        $this->assertError($this->as($cashier)->postJson("/api/v1/sessions/{$takeaway}/close", ['shiftId' => $shift, 'paymentMethod' => 'E_WALLET']), 409, 'ONLINE_PAYMENT_REQUIRED');
+        $this->as($cashier)->postJson("/api/v1/sessions/{$takeaway}/payment")->assertOk();
+        $midtrans->status = 'settlement';
+        $this->as($cashier)->postJson("/api/v1/sessions/{$takeaway}/payment/refresh")->assertOk()->assertJsonPath('data.status', 'PAID');
 
         // Pesanan online per platform: langsung lunas via PLATFORM dan masuk dapur.
         $this->as($cashier)->postJson(self::PATH, $this->online('GOFOOD', 'gf-001', $menu['id'], 2, ['commission' => 10000, 'customerName' => 'Budi', 'shiftId' => $shift]))

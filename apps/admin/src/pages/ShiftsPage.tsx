@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { PAYMENT_METHOD_LABEL, POLL_INTERVAL, SHIFT_PERIOD_LABEL as PERIOD_LABEL, errorMessage, formatDate, formatRupiah, serviceLabel, type CashierShift, type ExpenseMethod, type Payment, type ShiftExpense, type ShiftPeriod } from '@honeycake/shared';
+import { POLL_INTERVAL, SHIFT_PERIOD_LABEL as PERIOD_LABEL, errorMessage, formatDate, formatRupiah, paymentLabel, serviceLabel, type CashierShift, type ExpenseMethod, type Payment, type ShiftExpense, type ShiftPeriod } from '@honeycake/shared';
 import { Button, Card, Input, PageLoader, Select, toast } from '@honeycake/shared/ui';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageHeader } from '../components/PageHeader';
@@ -100,7 +100,7 @@ export function ShiftsPage() {
               <ul className="divide-y divide-beige">
                 {details.data.payments.map((payment) => (
                   <li key={payment.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                    <span>{serviceLabel(payment)} · {PAYMENT_METHOD_LABEL[payment.method]} · {formatDate(payment.paidAt, true)}</span>
+                    <span>{serviceLabel(payment)} · {paymentLabel(payment)} · {formatDate(payment.paidAt, true)}</span>
                     <span className="flex shrink-0 items-center gap-2">
                       <strong>{formatRupiah(payment.totalAmount)}</strong>
                       {payment.channel === 'ONLINE' && shift.status === 'OPEN' && canClose && (

@@ -11,6 +11,7 @@ import {
   formatRupiah,
   formatTime,
   isoDate,
+  paymentLabel,
   serviceLabel,
   type OnlinePlatform,
   type OrderChannel,
@@ -187,7 +188,7 @@ export function ReportsPage() {
                           <td className="whitespace-nowrap px-4 py-2.5 text-ink-soft">{formatTime(p.paidAt)}</td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-ink-soft">{channelLabel(p)}</td>
                           <td className="break-words px-4 py-2.5 text-ink">{serviceLabel(p)}</td>
-                          <td className="px-4 py-2.5 text-ink-soft">{PAYMENT_METHOD_LABEL[p.method]}</td>
+                          <td className="px-4 py-2.5 text-ink-soft">{paymentLabel(p)}</td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-wood-deep">
                             {formatRupiah(p.totalAmount)}
                             {p.commission != null && (

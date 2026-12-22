@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Exceptions\ApiException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 
 class MidtransSnapClient
@@ -75,6 +77,74 @@ class MidtransSnapClient
         }
 
         return $response->json();
+    }
+
+    /**
+     * Status transaksi untuk layar kasir. Midtrans membalas 404 selama pelanggan belum
+     * memilih metode di halaman Snap: itu bukan kegagalan, jadi dikembalikan sebagai null.
+     */
+    public function findTransactionStatus(string $orderId): ?array
+    {
+        try {
+            $response = $this->http()->get($this->coreUrl($orderId, 'status'));
+        } catch (ConnectionException) {
+            throw new ApiException(502, 'PAYMENT_STATUS_UNAVAILABLE', 'Status pembayaran belum dapat diperiksa.');
+        }
+        if ($response->status() === 404 || (string) $response->json('status_code') === '404') {
+            return null;
+        }
+        if (! $response->successful() || ! is_array($response->json())) {
+            report(new \RuntimeException('Midtrans transaction status check failed: HTTP '.$response->status()));
+            throw new ApiException(502, 'PAYMENT_STATUS_UNAVAILABLE', 'Status pembayaran belum dapat diperiksa.');
+        }
+
+        return $response->json();
+    }
+
+    /** Membatalkan transaksi yang metodenya sudah dipilih (pending). False bila Midtrans menolak. */
+    public function cancelTransaction(string $orderId): bool
+    {
+        $response = $this->http()->post($this->coreUrl($orderId, 'cancel'));
+
+        return $response->successful() && (string) $response->json('status_code') === '200';
+    }
+
+    /**
+     * Mematikan halaman Snap yang metodenya belum dipilih, sehingga link/QR tidak bisa dibayar lagi.
+     * False bila Midtrans menolak, mis. pelanggan baru saja memilih metode.
+     */
+    public function cancelSnapToken(string $token): bool
+    {
+        $baseUrl = config('services.midtrans.is_production')
+            ? 'https://app.midtrans.com'
+            : 'https://app.sandbox.midtrans.com';
+        $response = $this->http()->post($baseUrl.'/snap/v1/transactions/'.rawurlencode($token).'/cancel');
+        if ($response->successful()) {
+            return true;
+        }
+        $errors = strtolower(implode(' ', (array) $response->json('error_messages')));
+
+        // Halaman yang memang sudah mati sama aman dengan yang baru dibatalkan.
+        return str_contains($errors, 'already canceled') || str_contains($errors, 'not found') || str_contains($errors, 'expired');
+    }
+
+    private function http(): PendingRequest
+    {
+        $serverKey = config('services.midtrans.server_key');
+        if (! is_string($serverKey) || $serverKey === '') {
+            throw new ApiException(503, 'PAYMENT_UNAVAILABLE', 'Pembayaran online belum dikonfigurasi.');
+        }
+
+        return Http::withBasicAuth($serverKey, '')->acceptJson()->asJson()->timeout(15);
+    }
+
+    private function coreUrl(string $orderId, string $action): string
+    {
+        $baseUrl = config('services.midtrans.is_production')
+            ? 'https://api.midtrans.com'
+            : 'https://api.sandbox.midtrans.com';
+
+        return $baseUrl.'/v2/'.rawurlencode($orderId).'/'.$action;
     }
 
     public function hasValidSignature(array $notification): bool

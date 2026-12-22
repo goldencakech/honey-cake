@@ -152,6 +152,9 @@ class CashierOrderService
             if (! TableSessionService::isCashierOrder($session) || $session['status'] !== Status::SESSION_BILL_REQUESTED) {
                 throw new ApiException(409, 'INVALID_TRANSITION', 'Hanya pesanan bungkus kasir yang belum dibayar yang bisa dibatalkan.');
             }
+            if ($this->tableSessions->hasPendingGatewayPayment($tx, $session)) {
+                throw new ApiException(409, 'PAYMENT_PENDING', 'Batalkan pembayaran online sebelum membatalkan pesanan.');
+            }
 
             $sessionOrders = $this->orders->forSession($sessionId, $tx);
             foreach ($sessionOrders as $order) {

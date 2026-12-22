@@ -8,6 +8,8 @@ use App\Services\AuthService;
 use App\Services\MenuService;
 use App\Support\Firestore\FirestoreClient;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -103,6 +105,53 @@ abstract class FeatureTestCase extends TestCase
             'customerToken' => $entered->json('data.accessToken'),
             'table' => $table,
         ];
+    }
+
+    /**
+     * Midtrans palsu yang mengikuti perilaku asli: status 404 sampai pelanggan memilih metode
+     * ($state->status diisi), token Snap bisa dibatalkan, transaksi pending bisa dibatalkan.
+     *
+     * @return object{status: ?string, amount: int, created: int, cancelled: list<string>, cancelFails: bool}
+     */
+    protected function fakeMidtrans(): object
+    {
+        config()->set('services.midtrans.server_key', 'sandbox-server-key');
+        config()->set('services.midtrans.is_production', false);
+        $state = (object) ['status' => null, 'amount' => 0, 'created' => 0, 'cancelled' => [], 'cancelFails' => false];
+        Http::fake(['*midtrans.com/*' => function (Request $request) use ($state) {
+            $path = (string) parse_url($request->url(), PHP_URL_PATH);
+            if ($path === '/snap/v1/transactions') {
+                $state->created++;
+                $state->amount = $request['transaction_details']['gross_amount'];
+
+                return Http::response([
+                    'token' => "snap-{$state->created}",
+                    'redirect_url' => "https://app.sandbox.midtrans.com/snap/v4/redirection/snap-{$state->created}",
+                ], 201);
+            }
+            if (str_ends_with($path, '/cancel')) {
+                if ($state->cancelFails) {
+                    return Http::response(['status_code' => '412', 'error_messages' => ['Transaction is on progress']], 412);
+                }
+                $state->cancelled[] = $path;
+
+                return Http::response(['status_code' => '200', 'transaction_status' => 'cancel']);
+            }
+            if ($state->status === null) {
+                return Http::response(['status_code' => '404', 'status_message' => "Transaction doesn't exist."], 404);
+            }
+
+            return Http::response([
+                'order_id' => basename(dirname($path)),
+                'status_code' => '200',
+                'gross_amount' => $state->amount.'.00',
+                'transaction_status' => $state->status,
+                'transaction_id' => 'midtrans-transaction-123',
+                'fraud_status' => 'accept',
+            ]);
+        }]);
+
+        return $state;
     }
 
     protected function assertError(TestResponse $response, int $status, string $code): void

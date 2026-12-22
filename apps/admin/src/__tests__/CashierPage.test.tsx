@@ -13,7 +13,7 @@ vi.mock('../lib/api', () => ({ api: { page: vi.fn(), post: vi.fn(), get: vi.fn()
 /** Halaman kasir memanggil api.page untuk tagihan (/sessions) dan pesanan siap diserahkan (/orders). */
 function mockPages({ bills = [] as SessionWithBill[], ready = [] as Order[] }) {
   vi.mocked(api.page).mockImplementation(async (path: string) =>
-    ({ items: path === '/orders' ? ready : bills, nextCursor: null }) as never,
+    ({ items: [...(path === '/orders' ? ready : bills)], nextCursor: null }) as never,
   );
 }
 
@@ -91,6 +91,25 @@ function bill(onlinePayment: OnlinePaymentSummary | null): SessionWithBill {
   };
 }
 
+const PENDING: OnlinePaymentSummary = {
+  status: 'PENDING', totalAmount: 24000, providerOrderId: 'HC-abc123', redirectUrl: LINK, startedByStaff: true,
+};
+
+function cashierBill(): SessionWithBill {
+  return { ...bill(null), tableId: null, tableNumber: null, channel: 'TAKEAWAY', source: 'CASHIER', pickupCode: 'AB12CD', paymentMethod: null };
+}
+
+function withShift() {
+  vi.mocked(api.get).mockResolvedValue(SHIFT);
+  useAuthStore.setState({ token: 't', user: { id: 'kasir-1', name: 'Budi Kasir', email: 'budi@example.test', role: 'cashier' } as never });
+}
+
+function openTab() {
+  const tab = { opener: window, location: { href: '' }, close: vi.fn() };
+  vi.spyOn(window, 'open').mockReturnValue(tab as never);
+  return tab;
+}
+
 function renderCashier() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -112,38 +131,130 @@ describe('CashierPage pembayaran Midtrans', () => {
     vi.mocked(api.get).mockReset().mockResolvedValue(null);
   });
 
-  it('menampilkan link Midtrans yang masih menunggu pembayaran', async () => {
-    mockPages({ bills: [bill({ status: 'PENDING', totalAmount: 24000, providerOrderId: 'HC-abc123', redirectUrl: LINK })] });
+  it('menu pembayaran bungkus hanya berisi Pembayaran Online dan Cash', async () => {
+    mockPages({ bills: [cashierBill()] });
     renderCashier();
 
-    expect(await screen.findByText('Link pembayaran pelanggan')).toBeInTheDocument();
-    expect(screen.getByText(LINK)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Buka checkout Midtrans/ })).toHaveAttribute('href', LINK);
-    expect(screen.getByText('HC-abc123')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Buat link pembayaran/ })).not.toBeInTheDocument();
+    const options = await screen.findAllByRole('radio');
+    expect(options.map((o) => o.textContent)).toEqual(['Pembayaran Online', 'Cash']);
+    expect(screen.queryByText(/pastikan dana sudah masuk/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/M-Banking|E-Wallet/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Batalkan pesanan/ })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Buka kembali sesi/ })).not.toBeInTheDocument();
   });
 
-  it('kasir bisa membuat link bila pelanggan belum membuka checkout', async () => {
+  it('kasir tanpa shift tidak bisa memulai pembayaran', async () => {
+    mockPages({ bills: [cashierBill()] });
+    renderCashier();
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'Pembayaran Online' }));
+    expect(screen.getByRole('button', { name: /Bayar via Midtrans/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole('radio', { name: 'Cash' }));
+    expect(screen.getByRole('button', { name: /Konfirmasi & Tutup/ })).toBeDisabled();
+  });
+
+  it.each([
+    ['bungkus', () => cashierBill()],
+    ['makan di tempat (tunai)', () => ({ ...bill(null), paymentMethod: 'CASH' as const })],
+  ])('Pembayaran Online %s membuka checkout, menunggu, lalu menandai lunas', async (_, makeBill) => {
+    withShift();
+    const tab = openTab();
+    const bills = [makeBill()];
+    let status = 'PENDING';
+    mockPages({ bills });
+    vi.mocked(api.post).mockImplementation(async (path: string) => {
+      if (path === '/sessions/s1/payment') {
+        bills[0] = { ...bills[0], paymentMethod: 'E_WALLET', onlinePayment: PENDING };
+        return { status: 'PENDING', redirectUrl: LINK } as never;
+      }
+      if (status === 'PAID') bills.length = 0;
+      return { status } as never;
+    });
+    renderCashier();
+
+    await waitFor(async () => {
+      await userEvent.click(await screen.findByRole('radio', { name: 'Pembayaran Online' }));
+      expect(screen.getByRole('button', { name: /Bayar via Midtrans/ })).toBeEnabled();
+    });
+    await userEvent.click(screen.getByRole('button', { name: /Bayar via Midtrans/ }));
+    expect(api.post).toHaveBeenCalledWith('/sessions/s1/payment', {});
+    await waitFor(() => expect(tab.location.href).toBe(LINK));
+
+    expect(await screen.findByText('Link pembayaran pelanggan')).toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/sessions/s1/payment/refresh', {}));
+
+    status = 'PAID';
+    await userEvent.click(screen.getByRole('button', { name: /Periksa status/ }));
+    expect(await screen.findByText(/Lunas via Pembayaran Online/)).toBeInTheDocument();
+    expect(await screen.findByText('Belum ada permintaan tagihan')).toBeInTheDocument();
+    expect(vi.mocked(api.post).mock.calls.some(([path]) => path.endsWith('/close'))).toBe(false);
+  });
+
+  it('menampilkan link yang masih menunggu dan menahan pembatalan pesanan', async () => {
+    mockPages({ bills: [{ ...cashierBill(), paymentMethod: 'E_WALLET', onlinePayment: PENDING }] });
+    vi.mocked(api.post).mockResolvedValue({ status: 'PENDING' });
+    renderCashier();
+
+    expect(await screen.findByText(LINK)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Buka checkout Midtrans/ })).toHaveAttribute('href', LINK);
+    expect(screen.getByText('HC-abc123')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Batalkan pesanan/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Konfirmasi & Tutup/ })).not.toBeInTheDocument();
+  });
+
+  it('percobaan yang kedaluwarsa kembali ke menu dan bisa diulang', async () => {
+    withShift();
+    const bills: SessionWithBill[] = [{ ...cashierBill(), paymentMethod: 'E_WALLET', onlinePayment: PENDING }];
+    mockPages({ bills });
+    vi.mocked(api.post).mockImplementation(async () => {
+      bills[0] = cashierBill();
+      return { status: 'FAILED' } as never;
+    });
+    renderCashier();
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'Pembayaran Online' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Bayar via Midtrans/ })).toBeEnabled());
+    expect(screen.queryByText(/Lunas via/)).not.toBeInTheDocument();
+  });
+
+  it('kasir membatalkan pembayaran online lalu bisa menerima tunai', async () => {
+    withShift();
+    const bills: SessionWithBill[] = [{ ...cashierBill(), paymentMethod: 'E_WALLET', onlinePayment: PENDING }];
+    mockPages({ bills });
+    vi.mocked(api.post).mockImplementation(async (path: string) => {
+      if (!path.endsWith('/cancel')) return { status: 'PENDING' } as never;
+      bills[0] = cashierBill();
+      return { status: 'FAILED' } as never;
+    });
+    renderCashier();
+
+    await userEvent.click(await screen.findByRole('button', { name: /Batalkan pembayaran online/ }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, batalkan' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/sessions/s1/payment/cancel', {}));
+    expect(await screen.findByRole('radio', { name: 'Cash' })).toBeChecked();
+    expect(screen.getByRole('button', { name: /Konfirmasi & Tutup/ })).toBeEnabled();
+  });
+
+  it('pilihan online pelanggan: tunai terkunci, tanpa shift tetap bisa dibuatkan link, pop-up terblokir ditangani', async () => {
     mockPages({ bills: [bill(null)] });
+    vi.spyOn(window, 'open').mockReturnValue(null);
     vi.mocked(api.post).mockResolvedValue({ status: 'PENDING', redirectUrl: LINK });
     renderCashier();
 
-    await userEvent.click(await screen.findByRole('button', { name: /Buat link pembayaran/ }));
-
+    expect(await screen.findByRole('radio', { name: 'Cash' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Buka kembali sesi/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Bayar via Midtrans/ }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/sessions/s1/payment', {}));
-    // Setelah link dibuat, daftar tagihan diambil ulang agar link tampil
-    const billFetches = () => vi.mocked(api.page).mock.calls.filter(([path]) => path === '/sessions').length;
-    await waitFor(() => expect(billFetches()).toBe(2));
   });
 
-  it('pesanan bungkus kasir dikonfirmasi manual dengan metode kasir, bukan Midtrans', async () => {
-    mockPages({ bills: [{ ...bill(null), tableId: null, tableNumber: null, channel: 'TAKEAWAY', source: 'CASHIER', pickupCode: 'AB12CD', paymentMethod: null }] });
+  it('pembayaran yang dimulai pelanggan tidak bisa dibatalkan kasir', async () => {
+    mockPages({ bills: [bill({ ...PENDING, startedByStaff: false })] });
+    vi.mocked(api.post).mockResolvedValue({ status: 'PENDING' });
     renderCashier();
 
-    expect(await screen.findByRole('button', { name: /Batalkan pesanan/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /E-Wallet/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Buat link pembayaran/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Buka kembali sesi/ })).not.toBeInTheDocument();
+    expect(await screen.findByText(LINK)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Batalkan pembayaran online/ })).not.toBeInTheDocument();
   });
 });
 
@@ -205,20 +316,13 @@ describe('CashierPage dialog konfirmasi pembayaran', () => {
     renderCashier();
 
     await userEvent.click(await screen.findByRole('button', { name: /Konfirmasi & Tutup/ }));
-    let dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent(/Rp\s?24\.000 via Bayar di Kasir\. Pembayaran tunai masuk ke Shift Pagi · dibuka Budi Kasir 09[.:]33\./);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/Rp\s?24\.000 via Cash\. Pembayaran tunai masuk ke Shift Pagi · dibuka Budi Kasir 09[.:]33\./);
     expect(dialog).not.toHaveTextContent(/shift yang dipilih/);
     expect(dialog.querySelector('.overflow-y-auto')).toBeNull();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Batal' }));
-
-    await userEvent.click(screen.getByRole('button', { name: /E-Wallet/ }));
-    await userEvent.click(screen.getByRole('button', { name: /Konfirmasi & Tutup/ }));
-    dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent(/Dicatat sebagai non-tunai di Shift Pagi · dibuka Budi Kasir 09[.:]33\./);
-
     await userEvent.click(within(dialog).getByRole('button', { name: /Konfirmasi & Tutup/ }));
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/sessions/s1/close', { paymentMethod: 'E_WALLET', shiftId: 'sh1', expectedTotal: 24000 }),
+      expect(api.post).toHaveBeenCalledWith('/sessions/s1/close', { paymentMethod: 'CASH', shiftId: 'sh1', expectedTotal: 24000 }),
     );
   });
 });

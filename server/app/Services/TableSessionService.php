@@ -263,10 +263,9 @@ class TableSessionService
      * Konfirmasi pembayaran manual oleh kasir & tutup sesi (FR-011). Satu transaksi:
      * settle() (payments + shift + daily_stats), sesi CLOSED, kosongkan meja.
      *
-     * - Sesi QR pelanggan (dine-in / bungkus mandiri): hanya CASH. E_WALLET/M_BANKING
-     *   pilihan pelanggan wajib lunas lewat Midtrans (settleGatewayPayment).
-     * - Pesanan kasir (bungkus): pelanggan membayar di depan kasir, sehingga kasir
-     *   mengonfirmasi manual dengan metode kasir (CASH/E_WALLET/M_BANKING via EDC/QRIS kasir).
+     * Hanya CASH, untuk sesi QR maupun pesanan kasir (bungkus): pembayaran online wajib
+     * lunas lewat Midtrans (settleGatewayPayment). Selama percobaan Midtrans masih
+     * menunggu, tunai ditolak agar pelanggan tidak membayar dua kali.
      */
     public function close(string $sessionId, string $staffId, ?string $method = null, ?string $expectedShiftId = null, ?int $expectedTotal = null): array
     {
@@ -274,16 +273,12 @@ class TableSessionService
             $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
             $this->assertStatus($session, [Status::SESSION_BILL_REQUESTED], Status::SESSION_CLOSED);
 
-            if (self::isCashierOrder($session)) {
-                $method ??= $session['paymentMethod'] ?? 'CASH';
-                if (! in_array($method, Status::CASHIER_PAYMENT_METHODS, true)) {
-                    throw ApiException::validation('Metode pembayaran tidak valid.', ['paymentMethod' => ['Metode pembayaran tidak valid.']]);
-                }
-            } else {
-                if (($session['paymentMethod'] ?? null) !== 'CASH' || ($method !== null && $method !== 'CASH')) {
-                    throw new ApiException(409, 'ONLINE_PAYMENT_REQUIRED', 'Pembayaran online hanya dapat dikonfirmasi oleh Midtrans.');
-                }
-                $method = 'CASH';
+            $method ??= 'CASH';
+            if ($method !== 'CASH' || (! self::isCashierOrder($session) && ($session['paymentMethod'] ?? null) !== 'CASH')) {
+                throw new ApiException(409, 'ONLINE_PAYMENT_REQUIRED', 'Pembayaran online hanya dapat dikonfirmasi oleh Midtrans.');
+            }
+            if ($this->hasPendingGatewayPayment($tx, $session)) {
+                throw new ApiException(409, 'PAYMENT_PENDING', 'Pembayaran online masih menunggu. Batalkan pembayaran online sebelum menerima tunai.');
             }
 
             $orders = $this->orders->forSession($sessionId, $tx);
@@ -309,7 +304,7 @@ class TableSessionService
 
     /**
      * Pelunasan dari Midtrans (notifikasi bertanda tangan / refresh status) untuk
-     * sesi QR pelanggan yang memilih E_WALLET/M_BANKING. Dicatat lewat settle()
+     * sesi QR pelanggan atau pesanan kasir yang dibayar online. Dicatat lewat settle()
      * yang sama dengan pembayaran kasir sehingga masuk payments (berlabel channel),
      * daily_stats, rekap menu, laporan per channel, dan shift aktif (sebagai non-tunai).
      * Idempoten: notifikasi berulang untuk payment yang sudah PAID diabaikan.

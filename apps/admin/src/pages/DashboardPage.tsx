@@ -4,7 +4,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, Res
 import { ArrowRight, Clock, LayoutGrid, ReceiptText, ShoppingBag, Wallet } from 'lucide-react';
 import {
   ORDER_STATUS_LABEL,
-  PAYMENT_METHOD_LABEL,
+  billMethodLabel,
   formatRupiah,
   timeAgo,
   type Order,
@@ -258,7 +258,7 @@ export function DashboardPage() {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-wood-deep">{serviceLabel(b)}</p>
                   <p className="text-xs text-ink-faint">
-                    {b.paymentMethod ? PAYMENT_METHOD_LABEL[b.paymentMethod] : b.source === 'CASHIER' ? 'Pesanan kasir' : ''} · {b.billRequestedAt && timeAgo(b.billRequestedAt, now)}
+                    {b.paymentMethod ? billMethodLabel(b.paymentMethod) : b.source === 'CASHIER' ? 'Pesanan kasir' : ''} · {b.billRequestedAt && timeAgo(b.billRequestedAt, now)}
                   </p>
                 </div>
                 <span className="text-sm font-semibold text-wood">{formatRupiah(b.total)}</span>
