@@ -93,7 +93,7 @@ class PaymentController extends Controller
         path: '/v1/payments/midtrans/notification',
         operationId: 'midtransNotification',
         summary: 'Notifikasi dari Midtrans (webhook)',
-        description: 'Dipanggil oleh Midtrans. signature_key = SHA-512 dari order_id + status_code + gross_amount + Server Key.',
+        description: 'Dipanggil oleh Midtrans. signature_key = SHA-512 dari order_id + status_code + gross_amount + Server Key. Bila tidak cocok, isi notifikasi diabaikan dan status diambil langsung dari Midtrans.',
         tags: ['Payments'],
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             required: ['order_id', 'status_code', 'gross_amount', 'transaction_status', 'signature_key'],
@@ -108,10 +108,11 @@ class PaymentController extends Controller
         )),
         responses: [
             new OA\Response(response: 200, description: 'Notifikasi diterima', content: new OA\JsonContent(properties: [new OA\Property(property: 'status', type: 'string', example: 'ok')])),
-            new ErrorResponse(401, 'Tanda tangan tidak valid'),
+            new ErrorResponse(401, 'Tanda tangan tidak valid dan order tidak dikenal'),
             new ErrorResponse(404, 'Pembayaran tidak ditemukan'),
             new ErrorResponse(409, 'Sesi tidak dapat menerima pembayaran'),
             new ErrorResponse(422, 'Jumlah tidak sesuai'),
+            new ErrorResponse(502, 'Status tidak bisa dipastikan ke Midtrans'),
         ],
     )]
     public function notification(Request $request): JsonResponse

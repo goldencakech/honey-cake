@@ -85,7 +85,8 @@ Atur `MIDTRANS_SERVER_KEY` (Server Key sandbox, berawalan `SB-Mid-server-`) dan 
 di `server/.env`. Pilih metode E-Wallet atau M-Banking pada tagihan pelanggan untuk membuka checkout Snap; metode
 Tunai tetap dibayar di kasir. Sesi online hanya ditutup setelah backend memverifikasi signature, jumlah, dan status
 notifikasi; jangan menganggap redirect kembali dari browser sebagai bukti pembayaran. Client Key tidak diperlukan
-untuk alur redirect ini, dan signature notifikasi diverifikasi dengan Server Key (tidak ada secret terpisah).
+untuk alur redirect ini, dan signature notifikasi diverifikasi dengan Server Key. Bila
+tidak cocok, isi notifikasi diabaikan dan status pembayaran diambil langsung dari Midtrans.
 
 URL notifikasi harus berupa HTTPS publik yang dapat diakses Midtrans. Saat pengembangan lokal, buka tunnel ke API:
 

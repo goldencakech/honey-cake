@@ -123,11 +123,24 @@ class PaymentService
 
     public function handleNotification(array $notification): void
     {
-        if (! $this->midtrans->hasValidSignature($notification)) {
-            throw new ApiException(401, 'INVALID_PAYMENT_SIGNATURE', 'Tanda tangan notifikasi pembayaran tidak valid.');
+        $signed = $this->midtrans->hasValidSignature($notification);
+        $orderId = $notification['order_id'] ?? null;
+        $payment = is_string($orderId) && $orderId !== '' ? $this->payments->firstByProviderOrderId($orderId) : null;
+
+        if (! $signed) {
+            // Midtrans bisa menandatangani dengan kunci selain Server Key. Isi notifikasi tidak
+            // dipercaya; status diambil ulang langsung dari Midtrans.
+            if (! $payment) {
+                throw new ApiException(401, 'INVALID_PAYMENT_SIGNATURE', 'Tanda tangan notifikasi pembayaran tidak valid.');
+            }
+            if (! in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)) {
+                return;
+            }
+            $this->applyProviderStatus($payment, $this->verifiedStatus($payment));
+
+            return;
         }
 
-        $payment = $this->payments->firstByProviderOrderId($notification['order_id']);
         if (! $payment) {
             throw ApiException::notFound('Pembayaran tidak ditemukan.');
         }
@@ -155,15 +168,7 @@ class PaymentService
             return ['status' => $payment['status'] ?? 'UNKNOWN'];
         }
 
-        $status = $this->midtrans->transactionStatus($payment['providerOrderId']);
-        if (
-            ($status['order_id'] ?? null) !== $payment['providerOrderId']
-            || ! is_numeric($status['gross_amount'] ?? null)
-            || (float) $status['gross_amount'] !== (float) $payment['totalAmount']
-        ) {
-            throw new ApiException(502, 'PAYMENT_STATUS_MISMATCH', 'Data status pembayaran tidak sesuai dengan tagihan.');
-        }
-
+        $status = $this->verifiedStatus($payment);
         $this->applyProviderStatus($payment, $status);
 
         $transactionStatus = $status['transaction_status'] ?? '';
@@ -175,6 +180,21 @@ class PaymentService
         }
 
         return ['status' => 'PENDING'];
+    }
+
+    /** Status transaksi langsung dari Midtrans, dicocokkan dengan tagihan. */
+    private function verifiedStatus(array $payment): array
+    {
+        $status = $this->midtrans->transactionStatus($payment['providerOrderId']);
+        if (
+            ($status['order_id'] ?? null) !== $payment['providerOrderId']
+            || ! is_numeric($status['gross_amount'] ?? null)
+            || (float) $status['gross_amount'] !== (float) $payment['totalAmount']
+        ) {
+            throw new ApiException(502, 'PAYMENT_STATUS_MISMATCH', 'Data status pembayaran tidak sesuai dengan tagihan.');
+        }
+
+        return $status;
     }
 
     private function applyProviderStatus(array $payment, array $notification): void
