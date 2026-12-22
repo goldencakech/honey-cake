@@ -4,6 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# sudo hanya bila user ini belum ada di grup docker.
+DOCKER="docker"
+docker info >/dev/null 2>&1 || DOCKER="sudo docker"
+
 atur() { # atur KUNCI NILAI -> ganti baris KUNCI= di .env.baru
   K=$1 V=$2 awk 'index($0, ENVIRON["K"] "=") == 1 { print ENVIRON["K"] "=" ENVIRON["V"]; next } { print }' \
     .env.baru > .env.baru.tmp
@@ -60,22 +64,22 @@ fi
 
 echo
 echo "Build dan menjalankan container (beberapa menit saat pertama kali)..."
-if ! sudo docker compose up -d --build --wait; then
-  sudo docker compose ps -a || true
-  sudo docker compose logs --tail 30 || true
+if ! $DOCKER compose up -d --build --wait; then
+  $DOCKER compose ps -a || true
+  $DOCKER compose logs --tail 30 || true
   echo "=== GAGAL MENJALANKAN CONTAINER ==="
   exit 1
 fi
 
 PORT=$(sed -n 's/^CUSTOMER_PORT=//p' .env)
 KESEHATAN=$(curl -s -m 30 "http://127.0.0.1:${PORT:-8080}/api/v1/health" || true)
-sudo docker compose ps
+$DOCKER compose ps
 echo "$KESEHATAN"
 if grep -q '"firestore":"ok"' <<< "$KESEHATAN"; then
   echo "=== HONEYCAKE BERJALAN ==="
 else
   echo "Container berjalan, tetapi Firestore belum terhubung. Penyebabnya:"
-  sudo docker compose exec -T -e HOME=/tmp api php artisan tinker --execute='
+  $DOCKER compose exec -T -e HOME=/tmp api php artisan tinker --execute='
     try {
         app(App\Support\Firestore\FirestoreClient::class)->runQuery(App\Support\Firestore\Query::from("categories")->limit(1));
         echo "sekarang sudah terhubung";
