@@ -55,6 +55,22 @@ services:
     restart: unless-stopped
     <<: *logging
 
+  # Opsional, HTTPS untuk domain yang mengarah ke server ini (port 80/443): COMPOSE_PROFILES=https di .env
+  https:
+    image: caddy:2-alpine
+    profiles: [https]
+    environment:
+      CUSTOMER_DOMAIN: ${CUSTOMER_DOMAIN:-}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # sertifikat; jangan dihapus
+    ports: ["80:80", "443:443"]
+    depends_on:
+      web: { condition: service_healthy }
+    restart: unless-stopped
+    <<: *logging
+
   # Opsional, HTTPS + domain tanpa membuka port: docker compose --profile tunnel up -d
   tunnel:
     image: cloudflare/cloudflared:2026.12.2
@@ -66,3 +82,6 @@ services:
       web: { condition: service_healthy }
     restart: unless-stopped
     <<: *logging
+
+volumes:
+  caddy_data:

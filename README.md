@@ -157,10 +157,12 @@ Nilai lain ada di `.env`; petunjuknya di [.env.example](.env.example).
 
 - **Memperbarui**: `git pull && sudo docker compose up -d --build`. Setelah mengubah `.env`: `sudo docker compose up -d`.
 - **Log**: `sudo docker compose logs -f api`.
-- **Akses publik**: secara bawaan port hanya terbuka di `127.0.0.1`. Untuk HTTPS dengan domain lewat Cloudflare Tunnel,
+- **HTTPS**: secara bawaan port hanya terbuka di `127.0.0.1`. Setelah kedua domain mengarah ke server (port 80/443),
+  isi `CUSTOMER_DOMAIN`, `ADMIN_DOMAIN`, dan `COMPOSE_PROFILES=https` di `.env`; Caddy mengurus sertifikatnya.
+- **Tanpa membuka port**: pakai Cloudflare Tunnel;
   isi `TUNNEL_TOKEN`, arahkan domain customer ke `http://web:80` dan domain admin ke `http://web:81`, lalu jalankan
-  `sudo docker compose --profile tunnel up -d`. Sesuaikan juga `CUSTOMER_APP_URL`, `ADMIN_APP_URL`, dan
-  `MIDTRANS_NOTIFICATION_URL`.
+  `sudo docker compose --profile tunnel up -d`.
+- Setelah domain aktif, sesuaikan juga `CUSTOMER_APP_URL`, `ADMIN_APP_URL`, dan `MIDTRANS_NOTIFICATION_URL`.
 - Dokumentasi Swagger (`/api/documentation`) tidak dibuka lewat Nginx.
 
 ## Catatan implementasi
