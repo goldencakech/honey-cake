@@ -1737,7 +1737,7 @@ paths:
       tags:
         - Payments
       summary: 'Notifikasi dari Midtrans (webhook)'
-      description: 'Dipanggil oleh Midtrans. signature_key = SHA-512 dari order_id + status_code + gross_amount + Server Key.'
+      description: 'Dipanggil oleh Midtrans. signature_key = SHA-512 dari order_id + status_code + gross_amount + Server Key. Bila tidak cocok, isi notifikasi diabaikan dan status diambil langsung dari Midtrans.'
       operationId: midtransNotification
       requestBody:
         required: true
@@ -1780,7 +1780,7 @@ paths:
                     example: ok
                 type: object
         401:
-          description: 'Tanda tangan tidak valid'
+          description: 'Tanda tangan tidak valid dan order tidak dikenal'
           content:
             application/json:
               schema:
@@ -1799,6 +1799,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         422:
           description: 'Jumlah tidak sesuai'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        502:
+          description: 'Status tidak bisa dipastikan ke Midtrans'
           content:
             application/json:
               schema:

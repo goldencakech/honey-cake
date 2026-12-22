@@ -252,13 +252,26 @@ class PaymentTest extends FeatureTestCase
         $this->assertCount(1, $repository->get($repository->query()->where('sessionId', '==', $session['sessionId'])));
     }
 
-    public function test_invalid_midtrans_signature_does_not_settle_payment(): void
+    public function test_unsigned_notification_only_applies_status_confirmed_by_midtrans(): void
     {
         config()->set('services.midtrans.server_key', 'sandbox-server-key');
-        Http::fake(['*snap/v1/transactions' => Http::response([
-            'token' => 'snap-token',
-            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
-        ], 201)]);
+        $midtrans = ['http' => 200, 'status' => 'pending', 'amount' => '35000.00'];
+        Http::fake([
+            '*snap/v1/transactions' => Http::response([
+                'token' => 'snap-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
+            ], 201),
+            '*v2/*/status' => function (\Illuminate\Http\Client\Request $request) use (&$midtrans) {
+                return Http::response([
+                    'order_id' => basename(dirname((string) parse_url($request->url(), PHP_URL_PATH))),
+                    'status_code' => '200',
+                    'gross_amount' => $midtrans['amount'],
+                    'transaction_status' => $midtrans['status'],
+                    'transaction_id' => 'midtrans-transaction-123',
+                    'fraud_status' => 'accept',
+                ], $midtrans['http']);
+            },
+        ]);
 
         $cake = $this->menu();
         $session = $this->openSession();
@@ -270,13 +283,32 @@ class PaymentTest extends FeatureTestCase
 
         $repository = $this->app->make(PaymentRepository::class);
         $payment = $repository->get($repository->query()->where('sessionId', '==', $session['sessionId']))[0];
-        $notification = $this->notification($payment['providerOrderId'], '35000.00', 'sandbox-server-key', 'settlement');
-        $notification['signature_key'] = str_repeat('0', 128);
+        $url = '/api/v1/payments/midtrans/notification';
+        $forged = $this->notification($payment['providerOrderId'], '35000.00', 'kunci-lain', 'settlement');
+        $sessionStatus = fn () => $this->app->make(SessionRepository::class)->find($session['sessionId'])['status'];
 
-        $this->postJson('/api/v1/payments/midtrans/notification', $notification)
+        // Order tidak dikenal atau isi kosong: ditolak tanpa bertanya ke Midtrans.
+        $this->postJson($url, array_merge($forged, ['order_id' => 'HC-palsu']))
             ->assertUnauthorized()->assertJsonPath('error.code', 'INVALID_PAYMENT_SIGNATURE');
+        $this->postJson($url, [])->assertUnauthorized();
+        Http::assertNotSent(fn (\Illuminate\Http\Client\Request $request) => str_contains($request->url(), 'midtrans.com/v2/'));
+
+        // Mengaku lunas, tetapi Midtrans menjawab belum, gagal, atau jumlahnya berbeda.
+        $this->postJson($url, $forged)->assertOk();
+        $midtrans = ['http' => 403, 'status' => 'settlement', 'amount' => '35000.00'];
+        $this->postJson($url, $forged)->assertStatus(502);
+        $midtrans = ['http' => 200, 'status' => 'settlement', 'amount' => '1.00'];
+        $this->postJson($url, $forged)->assertStatus(502);
         $this->assertSame('PENDING', $repository->find($payment['id'])['status']);
-        $this->assertSame('BILL_REQUESTED', $this->app->make(SessionRepository::class)->find($session['sessionId'])['status']);
+        $this->assertSame('BILL_REQUESTED', $sessionStatus());
+
+        // Midtrans memastikan lunas; notifikasi ulang tidak mengubah apa pun.
+        $midtrans = ['http' => 200, 'status' => 'settlement', 'amount' => '35000.00'];
+        $this->postJson($url, $forged)->assertOk();
+        $this->assertSame('PAID', $repository->find($payment['id'])['status']);
+        $this->assertSame('CLOSED', $sessionStatus());
+        $this->postJson($url, array_merge($forged, ['transaction_status' => 'cancel']))->assertOk();
+        $this->assertSame('PAID', $repository->find($payment['id'])['status']);
     }
 
     public function test_customer_return_refreshes_settlement_from_midtrans_status_api(): void
