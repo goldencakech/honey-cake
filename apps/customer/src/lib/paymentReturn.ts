@@ -11,7 +11,8 @@ const FAILED = ['deny', 'cancel', 'expire', 'failure'];
 export function closedPath({ pathname, search }: { pathname: string; search: string }): string {
   const params = new URLSearchParams(search);
   if (pathname !== '/bill' || params.get('payment') !== 'return') return '/closed';
-  const status = params.get('transaction_status') ?? '';
+  // Tombol kembali di halaman Midtrans yang dibatalkan tidak membawa status, hanya penanda dari alamat kita.
+  const status = params.get('transaction_status') || (params.get('result') === 'failed' ? 'failure' : '');
   const result: PaymentReturn = PAID.includes(status) ? 'paid' : FAILED.includes(status) ? 'failed' : 'pending';
   return `/closed?payment=${result}`;
 }

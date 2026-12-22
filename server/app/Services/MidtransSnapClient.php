@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Exceptions\ApiException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 class MidtransSnapClient
@@ -41,6 +42,8 @@ class MidtransSnapClient
                 ]],
                 'callbacks' => [
                     'finish' => config('honeycake.customer_app_url').'/bill?payment=return',
+                    // Tombol kembali di halaman yang dibatalkan/gagal; tanpa ini Midtrans memakai alamat bawaan dashboard.
+                    'error' => config('honeycake.customer_app_url').'/bill?payment=return&result=failed',
                 ],
             ]);
 
@@ -104,7 +107,7 @@ class MidtransSnapClient
     /** Membatalkan transaksi yang metodenya sudah dipilih (pending). False bila Midtrans menolak. */
     public function cancelTransaction(string $orderId): bool
     {
-        $response = $this->http()->post($this->coreUrl($orderId, 'cancel'));
+        $response = $this->postWithoutBody($this->coreUrl($orderId, 'cancel'));
 
         return $response->successful() && (string) $response->json('status_code') === '200';
     }
@@ -118,7 +121,7 @@ class MidtransSnapClient
         $baseUrl = config('services.midtrans.is_production')
             ? 'https://app.midtrans.com'
             : 'https://app.sandbox.midtrans.com';
-        $response = $this->http()->post($baseUrl.'/snap/v1/transactions/'.rawurlencode($token).'/cancel');
+        $response = $this->postWithoutBody($baseUrl.'/snap/v1/transactions/'.rawurlencode($token).'/cancel');
         if ($response->successful()) {
             return true;
         }
@@ -126,6 +129,12 @@ class MidtransSnapClient
 
         // Halaman yang memang sudah mati sama aman dengan yang baru dibatalkan.
         return str_contains($errors, 'already canceled') || str_contains($errors, 'not found') || str_contains($errors, 'expired');
+    }
+
+    /** post() biasa mengirim "[]" bila tanpa data, dan Core API Midtrans membalasnya dengan HTTP 500. */
+    private function postWithoutBody(string $url): Response
+    {
+        return $this->http()->withBody('', 'application/json')->post($url);
     }
 
     private function http(): PendingRequest

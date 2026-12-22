@@ -61,6 +61,12 @@ describe('ClosedPage', () => {
     expect(screen.queryByText('Terima kasih!')).not.toBeInTheDocument();
   });
 
+  it('menampilkan belum berhasil saat kembali dari link yang dibatalkan kasir', async () => {
+    open('/bill?payment=return&result=failed&order_id=HC-1');
+
+    expect(await screen.findByText('Pembayaran belum berhasil')).toBeInTheDocument();
+  });
+
   it('membuka tagihan tanpa sesi tetap ke halaman awal', async () => {
     open('/bill');
 
