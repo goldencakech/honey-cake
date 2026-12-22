@@ -17,6 +17,7 @@ x-laravel: &laravel
     CACHE_STORE: file
     SESSION_DRIVER: array
     QUEUE_CONNECTION: sync
+    L5_SWAGGER_USE_ABSOLUTE_PATH: "false" # tautan relatif, agar tetap HTTPS di belakang proxy
     TUNNEL_TOKEN: "" # hanya untuk service tunnel
   init: true
   restart: unless-stopped

@@ -12,6 +12,10 @@ use OpenApi\Attributes as OA;
     description: 'Dokumentasi REST API HoneyCake PWEB'
 )]
 #[OA\Server(
+    url: '/api',
+    description: 'Server ini'
+)]
+#[OA\Server(
     url: 'http://localhost:8000/api',
     description: 'Local Development Server'
 )]

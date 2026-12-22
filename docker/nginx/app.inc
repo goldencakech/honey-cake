@@ -3,7 +3,18 @@ location /api/v1/ {
     rewrite ^ /index.php last;
 }
 
-# Rute lain di /api (mis. dokumentasi Swagger) tidak dibuka ke publik.
+# Dokumentasi Swagger: halaman, spesifikasi, lalu asetnya.
+location = /api/documentation {
+    rewrite ^ /index.php last;
+}
+location = /docs {
+    rewrite ^ /index.php last;
+}
+location /docs/asset/ {
+    rewrite ^ /index.php last;
+}
+
+# Rute lain di /api tidak dibuka ke publik.
 location /api/ {
     return 404;
 }

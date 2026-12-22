@@ -7,6 +7,10 @@
     },
     "servers": [
         {
+            "url": "/api",
+            "description": "Server ini"
+        },
+        {
             "url": "http://localhost:8000/api",
             "description": "Local Development Server"
         }

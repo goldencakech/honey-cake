@@ -163,7 +163,7 @@ Nilai lain ada di `.env`; petunjuknya di [.env.example](.env.example).
   isi `TUNNEL_TOKEN`, arahkan domain customer ke `http://web:80` dan domain admin ke `http://web:81`, lalu jalankan
   `sudo docker compose --profile tunnel up -d`.
 - Setelah domain aktif, sesuaikan juga `CUSTOMER_APP_URL`, `ADMIN_APP_URL`, dan `MIDTRANS_NOTIFICATION_URL`.
-- Dokumentasi Swagger (`/api/documentation`) tidak dibuka lewat Nginx.
+- **Cek API**: dokumentasi Swagger ada di `/api/documentation` pada kedua domain dan terbuka untuk umum.
 
 ## Catatan implementasi
 
