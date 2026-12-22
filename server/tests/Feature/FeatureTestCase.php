@@ -130,6 +130,10 @@ abstract class FeatureTestCase extends TestCase
                 ], 201);
             }
             if (str_ends_with($path, '/cancel')) {
+                // Core API asli membalas 500 bila isi permintaannya "[]".
+                if (str_starts_with($path, '/v2/') && $request->body() !== '') {
+                    return Http::response(['status_code' => '500', 'status_message' => 'Sorry. Our system is recovering from unexpected issues. Please retry.'], 500);
+                }
                 if ($state->cancelFails) {
                     return Http::response(['status_code' => '412', 'error_messages' => ['Transaction is on progress']], 412);
                 }

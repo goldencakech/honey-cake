@@ -38,4 +38,28 @@ class MidtransSnapClientTest extends TestCase
 
         Http::assertSent(fn (Request $request) => ! $request->hasHeader('X-Override-Notification'));
     }
+
+    public function test_return_urls_point_to_customer_app_for_finished_and_failed_payments(): void
+    {
+        config()->set('honeycake.customer_app_url', 'https://order.test');
+
+        app(MidtransSnapClient::class)->createTransaction('HC-1', 35000);
+
+        Http::assertSent(fn (Request $request) => $request['callbacks'] === [
+            'finish' => 'https://order.test/bill?payment=return',
+            'error' => 'https://order.test/bill?payment=return&result=failed',
+        ]);
+    }
+
+    public function test_cancel_requests_have_no_body(): void
+    {
+        Http::fake(['*/cancel' => Http::response(['status_code' => '200'])]);
+        $midtrans = app(MidtransSnapClient::class);
+
+        $this->assertTrue($midtrans->cancelTransaction('HC-1'));
+        $this->assertTrue($midtrans->cancelSnapToken('snap-token'));
+
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn (Request $request) => $request->body() !== '');
+    }
 }
