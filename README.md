@@ -130,6 +130,13 @@ npm test
 
 Vitest + React Testing Library: store keranjang, kartu menu, dan form login.
 
+```bash
+npm run perf
+```
+
+Mengukur waktu respons API di website (target di bawah 500 ms) dan menulis
+[docs/laporan-performa-api.md](docs/laporan-performa-api.md). Tambahkan `-- --staff` untuk ikut mengukur endpoint staff.
+
 ## Memakai Firestore asli
 
 1. Buat project Firebase, aktifkan Firestore (lokasi `asia-southeast2`).

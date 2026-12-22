@@ -15,6 +15,7 @@
     "seed": "cd server && php artisan honeycake:seed --fresh",
     "test": "npm test -w apps/customer -w apps/admin",
     "test:api": "firebase emulators:exec --only firestore --project demo-honeycake \"cd server && php artisan test\"",
+    "perf": "node scripts/perf-api.mjs",
     "build": "npm run build -w apps/customer -w apps/admin"
   },
   "devDependencies": {
