@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ONLINE_PLATFORMS, PLATFORM_LABEL, errorMessage, formatRupiah, type OnlinePlatform } from '@honeycake/shared';
-import { Button, Card, Input, Select, toast } from '@honeycake/shared/ui';
+import { Button, Card, Input, Select, cn, toast } from '@honeycake/shared/ui';
 import { StatCard } from './StatCard';
 import { api } from '../lib/api';
 import { Bike, ReceiptText } from 'lucide-react';
@@ -43,10 +43,12 @@ export function DeliveryReport({ data }: { data: DeliveryReportData }) {
   });
 
   return (
-    <Card className="space-y-4 p-5">
+    // Dicetak hanya bila ada transaksi di luar kasir; petunjuk dan formulir impornya tidak ikut tercetak.
+    <Card className={cn('space-y-4 p-5', data.sales.length === 0 && 'print:hidden')}>
       <div>
-        <h2 className="text-lg font-semibold">Impor laporan GoFood, GrabFood & ShopeeFood</h2>
-        <p className="mt-1 text-sm text-ink-soft">
+        <h2 className="text-lg font-semibold print:hidden">Impor laporan GoFood, GrabFood & ShopeeFood</h2>
+        <h2 className="hidden text-lg font-semibold print:block">Transaksi di luar kasir</h2>
+        <p className="mt-1 text-sm text-ink-soft print:hidden">
           Baris CSV yang ID-nya cocok dengan pesanan online di kasir hanya memperbarui komisi (tidak dihitung dua kali).
           Transaksi yang tidak dicatat kasir ditampilkan di bawah, terpisah dari total penjualan kasir.
         </p>
@@ -61,7 +63,9 @@ export function DeliveryReport({ data }: { data: DeliveryReportData }) {
           </Select>
         </label>
         <label className="min-w-0 text-sm">File CSV
-          <Input ref={input} type="file" accept=".csv,text/csv" required className="mt-1 max-w-full" onChange={(event) => {
+          <Input ref={input} type="file" accept=".csv,text/csv" required
+            className="mt-1 max-w-full cursor-pointer py-[7px] file:mr-3 file:h-7 file:cursor-pointer file:rounded-lg file:border-0 file:bg-beige file:px-3 file:text-xs file:font-medium file:text-wood-dark"
+            onChange={(event) => {
             setFile(event.target.files?.[0] ?? null);
             upload.reset();
           }} />
@@ -75,7 +79,7 @@ export function DeliveryReport({ data }: { data: DeliveryReportData }) {
         Salin ID pesanan, tanggal transaksi (YYYY-MM-DD), penjualan kotor, dan total potongan ke template. Masukkan nominal rupiah bulat tanpa pemisah, maksimal 100 transaksi per file.
       </p>
       {upload.isError && <p role="alert" className="text-sm text-terracotta">{errorMessage(upload.error)}</p>}
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-3 print:grid-cols-3">
         {ONLINE_PLATFORMS.map((key) => {
           const summary = data.byProvider[key];
           return (
@@ -87,7 +91,7 @@ export function DeliveryReport({ data }: { data: DeliveryReportData }) {
       {data.sales.length === 0 ? (
         <p className="flex items-center gap-2 text-sm text-ink-faint"><ReceiptText className="size-4" /> Tidak ada transaksi impor di luar kasir pada tanggal ini.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto print:overflow-visible">
           <table className="w-full min-w-[450px] text-sm">
             <thead className="border-b border-beige text-left text-ink-soft">
               <tr><th className="py-2">Platform / ID pesanan</th><th className="text-right">Kotor</th><th className="text-right">Potongan</th><th className="text-right">Bersih</th></tr>

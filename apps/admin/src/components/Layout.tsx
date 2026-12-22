@@ -36,9 +36,9 @@ export function Layout() {
   const current = NAV.find((n) => location.pathname.startsWith(n.to));
 
   return (
-    <div className="min-h-dvh bg-cream lg:pl-68">
+    <div className="min-h-dvh bg-cream lg:pl-68 print:bg-white print:pl-0">
       {/* Sidebar desktop */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-68 border-r border-beige bg-paper lg:block">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-68 border-r border-beige bg-paper lg:block print:hidden">
         <Sidebar />
       </aside>
 
@@ -55,14 +55,14 @@ export function Layout() {
         </div>
       )}
 
-      <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-beige/70 bg-cream/90 px-4 backdrop-blur-md lg:hidden">
+      <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-beige/70 bg-cream/90 px-4 backdrop-blur-md lg:hidden print:hidden">
         <IconButton label="Buka menu" onClick={() => setOpen(true)}>
           <MenuIcon className="size-5" />
         </IconButton>
         <span className="font-display text-lg font-semibold text-wood-deep">{current?.label ?? 'HoneyCake'}</span>
       </header>
 
-      <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-10 lg:py-9">
+      <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-10 lg:py-9 print:max-w-none print:p-px">
         <Outlet />
       </main>
     </div>

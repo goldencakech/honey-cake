@@ -2,3 +2,26 @@
 @import "@honeycake/shared/theme.css";
 
 @source "../../../packages/shared/src";
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  /* Baris tabel tidak terbelah dua halaman; kepala tabel diulang dan tidak ditinggal sendirian. */
+  tr {
+    break-inside: avoid;
+  }
+
+  thead {
+    display: table-header-group;
+    break-after: avoid;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+}
