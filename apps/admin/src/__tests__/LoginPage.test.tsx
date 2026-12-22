@@ -36,6 +36,12 @@ describe('LoginPage', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it('tidak menyediakan pendaftaran akun', () => {
+    renderLogin();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.queryByText(/daftar/i)).not.toBeInTheDocument();
+  });
+
   it('menyimpan token dan user setelah login berhasil', async () => {
     vi.mocked(api.post).mockResolvedValue({
       accessToken: 'jwt-token',

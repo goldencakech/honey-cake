@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ResetPasswordRequest;
 use App\Http\Requests\UserStoreRequest;
 use App\Http\Requests\UserUpdateRequest;
 use App\OpenApi\DataResponse;
@@ -99,6 +100,7 @@ class UserController extends Controller
             new DataResponse('User', 'Akun dibuat', response: 201),
             new ErrorResponse(401),
             new ErrorResponse(403),
+            new ErrorResponse(409, 'Email sudah terdaftar'),
             new ErrorResponse(422),
         ],
     )]
@@ -146,5 +148,34 @@ class UserController extends Controller
         }
 
         return ApiResponse::ok(Presenter::user($this->authService->updateUser($id, $changes)));
+    }
+
+    #[OA\Post(
+        path: '/v1/users/{id}/reset-password',
+        operationId: 'resetUserPassword',
+        summary: 'Reset password akun staff',
+        description: 'Mengganti password dan mengeluarkan akun dari semua perangkat. Role: admin.',
+        security: [['bearerAuth' => []]],
+        tags: ['Users'],
+        parameters: [
+            new PathId('ID akun'),
+        ],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
+            required: ['password'],
+            properties: [
+                new OA\Property(property: 'password', type: 'string', format: 'password', minLength: 8, description: 'Harus ada huruf dan angka'),
+            ],
+        )),
+        responses: [
+            new DataResponse('User', 'Password diganti'),
+            new ErrorResponse(401),
+            new ErrorResponse(403),
+            new ErrorResponse(404),
+            new ErrorResponse(422),
+        ],
+    )]
+    public function resetPassword(ResetPasswordRequest $request, string $id): JsonResponse
+    {
+        return ApiResponse::ok(Presenter::user($this->authService->resetPassword($id, $request->validated('password'))));
     }
 }

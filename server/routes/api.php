@@ -25,7 +25,6 @@ Route::prefix('v1')->group(function () {
 
     // ---- Autentikasi staff -------------------------------------------------
     Route::prefix('auth')->group(function () {
-        Route::post('register', [AuthController::class, 'register'])->middleware('throttle:register');
         Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
 
         Route::middleware('jwt:staff')->group(function () {
@@ -102,6 +101,7 @@ Route::prefix('v1')->group(function () {
             Route::post('users', [UserController::class, 'store']);
             Route::get('users/{id}', [UserController::class, 'show']);
             Route::patch('users/{id}', [UserController::class, 'update']);
+            Route::post('users/{id}/reset-password', [UserController::class, 'resetPassword']);
         });
 
         // Dashboard & laporan
