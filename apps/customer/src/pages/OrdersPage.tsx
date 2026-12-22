@@ -1,13 +1,23 @@
 import { Link } from 'react-router-dom';
 import { Check, ClipboardList, Hourglass } from 'lucide-react';
 import { ORDER_FLOW, ORDER_STATUS_LABEL, formatRupiah, formatTime, type Order } from '@honeycake/shared';
-import { Button, EmptyState, OrderStatusBadge, PageLoader, cn } from '@honeycake/shared/ui';
+import { Button, EmptyState, LoadError, OrderStatusBadge, PageLoader, cn } from '@honeycake/shared/ui';
 import { PageTitle } from '../components/PageTitle';
 import { useMyOrders } from '../lib/hooks';
 
 export function OrdersPage() {
-  const { data, isLoading } = useMyOrders();
+  const { data, isLoading, isFetching, isPaused, error, errorUpdateCount, refetch } = useMyOrders();
+  // Tetap dianggap gagal selama polling mencoba lagi, supaya layar tidak berkedip.
+  const failed = !data && (errorUpdateCount > 0 || isPaused);
 
+  if (failed) {
+    return (
+      <>
+        <PageTitle title="Pesanan Saya" />
+        <LoadError title="Gagal memuat pesanan" error={error} retrying={isFetching} onRetry={() => refetch()} />
+      </>
+    );
+  }
   if (isLoading) return <PageLoader label="Memuat pesanan…" />;
 
   const orders = data?.orders ?? [];
