@@ -1,5 +1,5 @@
-import { PLATFORM_LABEL } from './constants';
-import type { ServiceLocation } from './types';
+import { CASHIER_PAYMENT_OPTION_LABEL, PAYMENT_METHOD_LABEL, PLATFORM_LABEL } from './constants';
+import type { Payment, PaymentMethod, ServiceLocation } from './types';
 
 const rupiah = new Intl.NumberFormat('id-ID', {
   style: 'currency',
@@ -10,6 +10,22 @@ const rupiah = new Intl.NumberFormat('id-ID', {
 export function formatRupiah(value: number): string {
   // Intl memakai spasi tak-putus antara "Rp" dan angka sehingga harga tidak terpotong baris.
   return rupiah.format(value);
+}
+
+/** E_WALLET/M_BANKING pada tagihan berjalan selalu berarti dibayar lewat Midtrans. */
+export function isOnlineMethod(method: PaymentMethod | null | undefined): boolean {
+  return method === 'E_WALLET' || method === 'M_BANKING';
+}
+
+/** Label metode pada tagihan yang belum lunas: "Pembayaran Online" atau "Cash". */
+export function billMethodLabel(method: PaymentMethod): string {
+  if (method === 'PLATFORM') return PAYMENT_METHOD_LABEL.PLATFORM;
+  return CASHIER_PAYMENT_OPTION_LABEL[isOnlineMethod(method) ? 'ONLINE' : 'CASH'];
+}
+
+/** Label pembayaran tercatat. Catatan lama M_BANKING/E_WALLET tanpa gateway (konfirmasi manual) memakai label aslinya. */
+export function paymentLabel(payment: Pick<Payment, 'method' | 'gateway'>): string {
+  return payment.gateway === 'MIDTRANS' ? 'Pembayaran Online (Midtrans)' : PAYMENT_METHOD_LABEL[payment.method];
 }
 
 /** Label singkat channel: "Meja 5", "Bungkus", "GoFood", "GrabFood", "ShopeeFood". */

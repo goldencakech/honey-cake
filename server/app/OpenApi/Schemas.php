@@ -126,6 +126,7 @@ use OpenApi\Attributes as OA;
     new OA\Property(property: 'totalAmount', type: 'integer', example: 80000),
     new OA\Property(property: 'providerOrderId', type: 'string', nullable: true),
     new OA\Property(property: 'redirectUrl', type: 'string', nullable: true, description: 'Hanya terisi selama PENDING'),
+    new OA\Property(property: 'startedByStaff', type: 'boolean', description: 'true bila dimulai kasir, sehingga kasir boleh membatalkannya'),
 ])]
 #[OA\Schema(schema: 'SessionBill', allOf: [
     new OA\Schema(ref: '#/components/schemas/Session'),

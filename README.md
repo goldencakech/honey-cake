@@ -78,6 +78,9 @@ Password semua akun demo = nilai `SEED_PASSWORD` di `server/.env`.
 6. Untuk **E-Wallet/M-Banking**, pelanggan lanjut ke Midtrans Snap; notifikasi server terverifikasi menutup sesi otomatis.
    Untuk **Tunai**, kasir mengonfirmasi pembayaran dan menutup sesi. Keduanya mencatat payment + `daily_stats`
    dalam satu transaksi dan mengosongkan meja.
+7. **Kasir** (bungkus maupun makan di tempat) punya dua pilihan: **Pembayaran Online** membuka checkout Midtrans
+   dan menampilkan QR/link untuk pelanggan, **Cash** dikonfirmasi manual. Selama pembayaran online menunggu, tunai
+   dan pembatalan pesanan ditahan sampai kasir membatalkan pembayaran online tersebut.
 
 ### Midtrans Sandbox
 
@@ -174,7 +177,9 @@ Nilai lain ada di `.env`; petunjuknya di [.env.example](.env.example).
 - **UI staff** memakai komponen Tailwind sendiri (bukan Ant Design) agar gaya earthy konsisten di kedua aplikasi.
 - Endpoint tambahan di luar tabel 3.3: `GET /sessions/{id}`, `POST /sessions/{id}/rotate-token`,
   `POST /sessions/{id}/force-close` (FR-014), `PATCH /orders/{id}/approve` (persetujuan pesanan pertama),
-  `POST /sessions/{id}/payment` (kasir membuat atau mengambil ulang link Midtrans).
+  `POST /sessions/{id}/payment` (kasir memulai atau mengambil ulang pembayaran Midtrans),
+  `POST /sessions/{id}/payment/refresh` (periksa status & catat pelunasan), `POST /sessions/{id}/payment/cancel`
+  (matikan transaksi Midtrans yang dimulai kasir).
 - QR baru juga bisa dibuat saat sesi BILL_REQUESTED, sehingga pelanggan yang kehilangan tab dapat masuk lagi dan
   melanjutkan pembayaran. Layar kasir menampilkan link Midtrans yang masih menunggu pembayaran.
 - Pembayaran E-Wallet/M-Banking memakai Midtrans Snap; `CASH` tetap dibayar langsung di kasir.

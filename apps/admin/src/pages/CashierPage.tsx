@@ -1,71 +1,67 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
   Banknote,
   Bike,
-  Check,
   CheckCircle2,
-  Clock,
-  Copy,
+  CreditCard,
   ExternalLink,
-  Landmark,
-  Link2,
   Package,
   PackageCheck,
   Plus,
   ReceiptText,
   RotateCcw,
-  Smartphone,
   XCircle,
 } from 'lucide-react';
 import {
-  CASHIER_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABEL,
+  CASHIER_PAYMENT_OPTIONS,
+  CASHIER_PAYMENT_OPTION_LABEL,
   PLATFORM_LABEL,
   POLL_INTERVAL,
   SHIFT_PERIOD_LABEL,
+  billMethodLabel,
   errorMessage,
   formatRupiah,
   formatTime,
   handoverLabel,
+  isOnlineMethod,
   isPickup,
   serviceLabel,
   timeAgo,
   type CashierOrderResult,
-  type CashierPaymentMethod,
+  type CashierPaymentOption,
   type CashierShift,
+  type OnlinePaymentStatus,
   type Order,
   type SessionWithBill,
 } from '@honeycake/shared';
 import { Button, Card, EmptyState, OrderStatusBadge, PageLoader, cn, toast } from '@honeycake/shared/ui';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { NewOrderDialog } from '../components/NewOrderDialog';
+import { OnlinePaymentPanel } from '../components/OnlinePaymentPanel';
 import { OrderItems } from '../components/OrderItems';
 import { PageHeader } from '../components/PageHeader';
 import { api } from '../lib/api';
 import { useNow } from '../lib/useNow';
 import { useAuthStore } from '../stores/auth';
 
-const METHOD_ICON: Record<CashierPaymentMethod, typeof Landmark> = {
-  M_BANKING: Landmark,
-  E_WALLET: Smartphone,
+const METHOD_ICON: Record<CashierPaymentOption, typeof Banknote> = {
+  ONLINE: CreditCard,
   CASH: Banknote,
 };
 
-const isCashierMethod = (m: string | null | undefined): m is CashierPaymentMethod =>
-  (CASHIER_PAYMENT_METHODS as string[]).includes(m ?? '');
+/** Ada transaksi Midtrans yang belum final: tunai & pembatalan pesanan ditahan agar tidak dibayar dua kali. */
+const isOnlinePending = (bill: SessionWithBill) =>
+  bill.onlinePayment?.status === 'PENDING' || bill.onlinePayment?.status === 'CREATING';
 
-type PaymentConfirmation = { bill: SessionWithBill; method: CashierPaymentMethod; shift: CashierShift };
+type PaymentConfirmation = { bill: SessionWithBill; shift: CashierShift };
 
-/** Teks dialog konfirmasi: pembayaran selalu masuk ke shift aktif milik kasir (tidak ada pilihan shift). */
-function paymentNote({ bill, method, shift }: PaymentConfirmation): string {
+/** Teks dialog konfirmasi tunai: selalu masuk ke shift aktif milik kasir (tidak ada pilihan shift). */
+function paymentNote({ bill, shift }: PaymentConfirmation): string {
   const where = `Shift ${SHIFT_PERIOD_LABEL[shift.period]} · dibuka ${shift.openedByName} ${formatTime(shift.openedAt)}`;
-  return `${formatRupiah(bill.total)} via ${PAYMENT_METHOD_LABEL[method]}. ${
-    method === 'CASH' ? `Pembayaran tunai masuk ke ${where}.` : `Dicatat sebagai non-tunai di ${where}.`
-  }`;
+  return `${formatRupiah(bill.total)} via ${CASHIER_PAYMENT_OPTION_LABEL.CASH}. Pembayaran tunai masuk ke ${where}.`;
 }
 
 export function CashierPage() {
@@ -73,12 +69,16 @@ export function CashierPage() {
   const userId = useAuthStore((state) => state.user?.id);
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [method, setMethod] = useState<CashierPaymentMethod>('CASH');
+  const [method, setMethod] = useState<CashierPaymentOption>('CASH');
   const [payment, setPayment] = useState<PaymentConfirmation | null>(null);
   const [reopening, setReopening] = useState<SessionWithBill | null>(null);
   const [cancelling, setCancelling] = useState<SessionWithBill | null>(null);
   const [handingOver, setHandingOver] = useState<Order | null>(null);
   const [creating, setCreating] = useState(false);
+  const [cancellingOnline, setCancellingOnline] = useState<SessionWithBill | null>(null);
+  /** Tagihan yang pembayaran Midtrans-nya sedang dipantau; tetap dipantau walau sudah hilang dari daftar. */
+  const [watched, setWatched] = useState<SessionWithBill | null>(null);
+  const [paid, setPaid] = useState<SessionWithBill | null>(null);
 
   const bills = useQuery({
     queryKey: ['sessions', 'bills'],
@@ -111,9 +111,41 @@ export function CashierPage() {
   const isOrderPaid = (order: Order) => order.channel === 'ONLINE' || !unpaidSessionIds.has(order.sessionId);
   const selected = list.find((s) => s.id === selectedId) ?? list[0] ?? null;
 
+  const selectedPending = !!selected && isOnlinePending(selected);
+  // Sesi QR yang memilih online sendiri: hanya Midtrans yang bisa melunasi.
+  const customerOnline = !!selected && selected.source !== 'CASHIER' && isOnlineMethod(selected.paymentMethod);
+
   useEffect(() => {
-    setMethod(isCashierMethod(selected?.paymentMethod) ? selected.paymentMethod : 'CASH');
+    setMethod(isOnlineMethod(selected?.paymentMethod) ? 'ONLINE' : 'CASH');
   }, [selected?.id, selected?.paymentMethod]);
+
+  const attemptId = selectedPending ? selected.onlinePayment?.providerOrderId : null;
+  useEffect(() => {
+    if (attemptId) setWatched(selected);
+    // Dipantau per percobaan: percobaan yang sudah final tidak dipantau ulang dari data daftar yang basi.
+  }, [attemptId]);
+
+  // Webhook bisa terlambat atau tidak sampai, jadi status juga ditanyakan langsung ke Midtrans.
+  // Tetap berjalan di latar belakang karena checkout dibuka di tab lain.
+  const status = useQuery({
+    queryKey: ['payment-status', watched?.id, watched?.onlinePayment?.providerOrderId],
+    queryFn: () => api.post<OnlinePaymentStatus>(`/sessions/${watched!.id}/payment/refresh`, {}),
+    enabled: !!watched,
+    refetchInterval: POLL_INTERVAL,
+    refetchIntervalInBackground: true,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+
+  const onlineSettled = (bill: SessionWithBill) => {
+    toast.success(`Pembayaran online lunas · ${serviceLabel(bill)}.`);
+    setPaid(bill);
+    setWatched(null);
+    setCancellingOnline(null);
+    setSelectedId((current) => (current === bill.id ? null : current));
+    for (const key of ['sessions', 'orders', 'dashboard', 'shifts']) queryClient.invalidateQueries({ queryKey: [key] });
+  };
 
   const done = (message: string) => {
     toast.success(message);
@@ -127,8 +159,8 @@ export function CashierPage() {
   };
 
   const close = useMutation({
-    mutationFn: ({ bill, method, shift }: PaymentConfirmation) =>
-      api.post(`/sessions/${bill.id}/close`, { paymentMethod: method, shiftId: shift.id, expectedTotal: bill.total }),
+    mutationFn: ({ bill, shift }: PaymentConfirmation) =>
+      api.post(`/sessions/${bill.id}/close`, { paymentMethod: 'CASH', shiftId: shift.id, expectedTotal: bill.total }),
     onSuccess: (_, { bill }) => done(`Pembayaran dikonfirmasi · ${serviceLabel(bill)}.`),
     onError: (e) => {
       toast.error(errorMessage(e));
@@ -137,6 +169,73 @@ export function CashierPage() {
       queryClient.invalidateQueries({ queryKey: ['shifts', 'current'] });
     },
   });
+  const startOnline = useMutation({
+    mutationFn: ({ bill }: { bill: SessionWithBill; tab: Window | null }) =>
+      api.post<{ status: string; redirectUrl: string | null }>(`/sessions/${bill.id}/payment`, {}),
+    onSuccess: ({ status, redirectUrl }, { bill, tab }) => {
+      if (status === 'PAID') {
+        tab?.close();
+        onlineSettled(bill);
+        return;
+      }
+      if (tab && redirectUrl) {
+        tab.location.href = redirectUrl;
+        toast.success(`Checkout Midtrans ${serviceLabel(bill)} dibuka di tab baru.`);
+      } else {
+        tab?.close();
+        toast.success(`Link pembayaran ${serviceLabel(bill)} siap.`);
+      }
+      return queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    },
+    onError: (e, { tab }) => {
+      tab?.close();
+      toast.error(errorMessage(e));
+      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['shifts', 'current'] });
+    },
+  });
+  const payOnline = (bill: SessionWithBill) => {
+    // Tab dibuka langsung saat klik; bila menunggu jawaban API, browser memblokirnya sebagai pop-up.
+    const tab = window.open('', '_blank');
+    if (tab) tab.opener = null;
+    setPaid(null);
+    setSelectedId(bill.id);
+    startOnline.mutate({ bill, tab });
+  };
+  const cancelOnline = useMutation({
+    mutationFn: (bill: SessionWithBill) => api.post<OnlinePaymentStatus>(`/sessions/${bill.id}/payment/cancel`, {}),
+    onSuccess: ({ status }, bill) => {
+      if (status === 'PAID') {
+        onlineSettled(bill);
+        return;
+      }
+      setWatched(null);
+      setCancellingOnline(null);
+      setSelectedId(bill.id);
+      toast.success(`Pembayaran online dibatalkan · ${serviceLabel(bill)}.`);
+      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    },
+    onError: (e) => {
+      setCancellingOnline(null);
+      toast.error(errorMessage(e));
+      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    },
+  });
+  useEffect(() => {
+    if (!watched || !status.data) return;
+    if (status.data.status === 'PAID') {
+      onlineSettled(watched);
+    } else if (!cancelOnline.isPending && (status.data.status === 'FAILED' || status.data.status === 'NONE')) {
+      toast.error(`Pembayaran online ${serviceLabel(watched)} gagal atau kedaluwarsa. Silakan coba lagi.`);
+      setWatched(null);
+      setCancellingOnline(null);
+      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    }
+  }, [status.data, watched, cancelOnline.isPending]);
+  const checkOnline = async () => {
+    const { data } = await status.refetch();
+    if (data?.status === 'PENDING') toast.success('Belum ada pembayaran masuk. Status terus dipantau.');
+  };
   const reopen = useMutation({
     mutationFn: (bill: SessionWithBill) => api.post(`/sessions/${bill.id}/reopen`),
     onSuccess: (_, bill) => done(`Sesi dibuka kembali · ${serviceLabel(bill)}.`),
@@ -219,6 +318,16 @@ export function CashierPage() {
         </Card>
       )}
 
+      {paid && (
+        <Card role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 p-4">
+          <p className="flex items-center gap-2 text-sm font-semibold text-olive-dark">
+            <CheckCircle2 className="size-5 text-olive" />
+            Lunas via Pembayaran Online · {serviceLabel(paid)} · {formatRupiah(paid.total)}
+          </p>
+          <Button size="sm" variant="secondary" onClick={() => setPaid(null)}>Tutup</Button>
+        </Card>
+      )}
+
       {readyPickups.length > 0 && (
         <Card className="mb-5 p-4">
           <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-wood-dark">
@@ -262,7 +371,7 @@ export function CashierPage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[340px_1fr]">
           <div className="space-y-3">
             {list.map((s) => {
-              const Icon = isCashierMethod(s.paymentMethod) ? METHOD_ICON[s.paymentMethod] : ReceiptText;
+              const Icon = s.paymentMethod ? METHOD_ICON[isOnlineMethod(s.paymentMethod) ? 'ONLINE' : 'CASH'] : ReceiptText;
               const active = selected?.id === s.id;
               return (
                 <button
@@ -286,7 +395,7 @@ export function CashierPage() {
                     <p className="font-semibold text-wood-deep">{formatRupiah(s.total)}</p>
                     <p className="flex items-center gap-1.5 text-xs text-ink-soft">
                       <Icon className="size-3.5" />
-                      {s.paymentMethod ? PAYMENT_METHOD_LABEL[s.paymentMethod] : s.source === 'CASHIER' ? 'Pesanan kasir · pilih metode' : null}
+                      {s.paymentMethod ? `${billMethodLabel(s.paymentMethod)}${isOnlinePending(s) ? ' · menunggu' : ''}` : s.source === 'CASHIER' ? 'Pesanan kasir · pilih metode' : null}
                     </p>
                   </div>
                   <div className="text-right">
@@ -344,56 +453,78 @@ export function CashierPage() {
                 </div>
 
                 <div className="space-y-4">
-                  {selected.source === 'CASHIER' ? (
-                    // Pesanan bungkus kasir: pelanggan bayar di depan kasir, kasir konfirmasi manual.
+                  {selectedPending ? (
+                    <OnlinePaymentPanel
+                      key={selected.id}
+                      session={selected}
+                      checkError={status.error && watched?.id === selected.id ? errorMessage(status.error) : null}
+                      starting={startOnline.isPending}
+                      onCheck={checkOnline}
+                      onStart={() => payOnline(selected)}
+                      onCancel={() => setCancellingOnline(selected)}
+                    />
+                  ) : (
                     <>
                       <div>
                         <p className="mb-2 text-sm font-semibold text-wood-dark">Metode pembayaran</p>
-                        <div className="space-y-2">
-                          {CASHIER_PAYMENT_METHODS.map((m) => {
+                        <div className="space-y-2" role="radiogroup" aria-label="Metode pembayaran">
+                          {CASHIER_PAYMENT_OPTIONS.map((m) => {
                             const Icon = METHOD_ICON[m];
                             return (
                               <button
                                 key={m}
+                                type="button"
+                                role="radio"
+                                aria-checked={method === m}
+                                disabled={m === 'CASH' && customerOnline}
                                 onClick={() => setMethod(m)}
                                 className={cn(
-                                  'flex h-12 w-full cursor-pointer items-center gap-3 rounded-xl border px-3 text-sm transition-colors',
+                                  'flex h-12 w-full cursor-pointer items-center gap-3 rounded-xl border px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
                                   method === m ? 'border-olive bg-olive-soft font-medium text-olive-dark' : 'border-sand text-ink-soft hover:bg-cream',
                                 )}
                               >
                                 <Icon className="size-4" />
-                                {PAYMENT_METHOD_LABEL[m]}
+                                {CASHIER_PAYMENT_OPTION_LABEL[m]}
                               </button>
                             );
                           })}
                         </div>
+                        {customerOnline && (
+                          <p className="mt-2 text-xs leading-relaxed text-ink-faint">
+                            Pelanggan memilih pembayaran online. Buka kembali sesi bila ingin mengganti ke tunai.
+                          </p>
+                        )}
                       </div>
-                      <Button size="lg" variant="olive" block disabled={!ownsShift || selected.total <= 0} icon={<CheckCircle2 className="size-5" />}
-                        onClick={() => activeShift && setPayment({ bill: selected, method, shift: activeShift })}>
-                        Konfirmasi & Tutup
-                      </Button>
-                      <Button variant="danger" block icon={<XCircle className="size-4" />} onClick={() => setCancelling(selected)}>
-                        Batalkan pesanan
-                      </Button>
-                      <p className="text-xs leading-relaxed text-ink-faint">
-                        Untuk M-Banking/E-Wallet, pastikan dana sudah masuk ke rekening/QRIS kafe sebelum konfirmasi.
-                      </p>
+                      {method === 'ONLINE' ? (
+                        <Button size="lg" variant="olive" block disabled={(!ownsShift && !customerOnline) || selected.total <= 0}
+                          loading={startOnline.isPending} icon={<ExternalLink className="size-5" />} onClick={() => payOnline(selected)}>
+                          Bayar via Midtrans
+                        </Button>
+                      ) : (
+                        <Button size="lg" variant="olive" block disabled={!ownsShift || selected.total <= 0} icon={<CheckCircle2 className="size-5" />}
+                          onClick={() => activeShift && setPayment({ bill: selected, shift: activeShift })}>
+                          Konfirmasi & Tutup
+                        </Button>
+                      )}
                     </>
-                  ) : selected.paymentMethod === 'CASH' ? (
-                    // Sesi QR pelanggan memilih tunai: dikonfirmasi kasir.
-                    <>
-                      <p className="text-sm text-ink-soft">Pelanggan akan membayar tunai langsung di kasir.</p>
-                      <Button size="lg" variant="olive" block disabled={!ownsShift} icon={<CheckCircle2 className="size-5" />}
-                        onClick={() => activeShift && setPayment({ bill: selected, method: 'CASH', shift: activeShift })}>
-                        Konfirmasi & Tutup
-                      </Button>
+                  )}
+                  {selected.source === 'CASHIER' ? (
+                    <Button
+                      variant="danger"
+                      block
+                      disabled={selectedPending}
+                      title={selectedPending ? 'Batalkan pembayaran online terlebih dahulu' : undefined}
+                      icon={<XCircle className="size-4" />}
+                      onClick={() => setCancelling(selected)}
+                    >
+                      Batalkan pesanan
+                    </Button>
+                  ) : (
+                    !selectedPending && (
                       <Button variant="secondary" block icon={<RotateCcw className="size-4" />} onClick={() => setReopening(selected)}>
                         Buka kembali sesi
                       </Button>
-                    </>
-                  ) : (
-                    // Sesi QR pelanggan memilih E-Wallet/M-Banking: hanya Midtrans yang bisa melunasi.
-                    <OnlinePaymentPanel session={selected} />
+                    )
                   )}
                 </div>
               </div>
@@ -420,6 +551,16 @@ export function CashierPage() {
         confirmLabel="Buka kembali"
         loading={reopen.isPending}
         onConfirm={() => reopening && reopen.mutate(reopening)}
+      />
+      <ConfirmDialog
+        open={!!cancellingOnline}
+        onClose={() => setCancellingOnline(null)}
+        title={cancellingOnline ? `Batalkan pembayaran online · ${serviceLabel(cancellingOnline)}?` : 'Batalkan pembayaran online?'}
+        description="Link dan QR Midtrans dimatikan sehingga tidak bisa dibayar lagi. Tagihan tetap terbuka: pilih Cash atau mulai pembayaran online baru."
+        confirmLabel="Ya, batalkan"
+        tone="danger"
+        loading={cancelOnline.isPending}
+        onConfirm={() => cancellingOnline && cancelOnline.mutate(cancellingOnline)}
       />
       <ConfirmDialog
         open={!!cancelling}
@@ -454,94 +595,5 @@ export function CashierPage() {
         shiftId={ownsShift && activeShift ? activeShift.id : null}
       />
     </>
-  );
-}
-
-/**
- * Pembayaran Midtrans untuk sesi BILL_REQUESTED. Kasir bisa menunjukkan QR link pembayaran
- * atau menyalinnya bila pelanggan menutup tab atau kehilangan link checkout.
- */
-function OnlinePaymentPanel({ session }: { session: SessionWithBill }) {
-  const queryClient = useQueryClient();
-  const [copied, setCopied] = useState(false);
-  const payment = session.onlinePayment;
-  const link = payment?.status === 'PENDING' ? payment.redirectUrl : null;
-
-  const create = useMutation({
-    mutationFn: () => api.post<{ status: string; redirectUrl: string | null }>(`/sessions/${session.id}/payment`, {}),
-    onSuccess: () => {
-      toast.success(`Link pembayaran ${serviceLabel(session)} siap`);
-      queryClient.invalidateQueries({ queryKey: ['sessions', 'bills'] });
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-
-  const copy = async () => {
-    if (!link) return;
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      toast.error('Gagal menyalin. Salin link secara manual.');
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-start gap-3 rounded-xl bg-honey-soft p-4 text-sm text-wood-dark">
-        <Clock className="mt-0.5 size-4 shrink-0" />
-        Pembayaran {session.paymentMethod && PAYMENT_METHOD_LABEL[session.paymentMethod]} ditangani Midtrans. Sesi akan tertutup otomatis setelah notifikasi pembayaran terverifikasi.
-      </div>
-
-      {link ? (
-        <div className="space-y-3 rounded-xl border border-beige p-4">
-          <p className="text-sm font-semibold text-wood-dark">Link pembayaran pelanggan</p>
-          <p className="text-xs text-ink-soft">
-            Bila pelanggan kehilangan halaman pembayaran, minta pelanggan memindai QR ini atau kirim link-nya.
-          </p>
-          <div className="flex justify-center rounded-xl border border-sand bg-white p-3">
-            <QRCodeSVG value={link} size={176} fgColor="#35251b" level="M" marginSize={1} />
-          </div>
-          <div className="flex items-center gap-2 rounded-xl bg-cream-deep p-1.5 pl-3">
-            <code className="min-w-0 flex-1 truncate text-xs text-ink-soft">{link}</code>
-            <Button size="sm" variant="secondary" onClick={copy} icon={copied ? <Check className="size-4" /> : <Copy className="size-4" />}>
-              {copied ? 'Tersalin' : 'Salin'}
-            </Button>
-          </div>
-          <a
-            href={link}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-olive hover:underline"
-          >
-            <ExternalLink className="size-4" /> Buka checkout Midtrans
-          </a>
-          {payment?.providerOrderId && (
-            <p className="text-xs text-ink-faint">
-              Order ID Midtrans: <span className="font-mono">{payment.providerOrderId}</span>
-            </p>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-3 rounded-xl border border-beige p-4">
-          <p className="text-sm text-ink-soft">
-            {payment?.status === 'CREATING'
-              ? 'Link pembayaran sedang disiapkan. Tunggu beberapa detik.'
-              : 'Pelanggan belum membuka checkout Midtrans. Buat link bila pelanggan tidak bisa membukanya sendiri.'}
-          </p>
-          <Button
-            variant="secondary"
-            block
-            icon={<Link2 className="size-4" />}
-            loading={create.isPending}
-            disabled={payment?.status === 'CREATING'}
-            onClick={() => create.mutate()}
-          >
-            Buat link pembayaran
-          </Button>
-        </div>
-      )}
-    </div>
   );
 }

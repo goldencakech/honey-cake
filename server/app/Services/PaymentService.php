@@ -14,6 +14,12 @@ use Illuminate\Support\Str;
 
 class PaymentService
 {
+    /** Percobaan CREATING yang lebih muda dari ini masih menunggu balasan Midtrans (timeout HTTP 15 detik). */
+    private const CREATING_GRACE_SECONDS = 30;
+
+    /** Masa berlaku bawaan halaman Snap; Midtrans tidak mengirim notifikasi saat halaman kedaluwarsa. */
+    private const SNAP_PAGE_TTL_HOURS = 24;
+
     public function __construct(
         private readonly FirestoreClient $db,
         private readonly SessionRepository $sessions,
@@ -21,14 +27,49 @@ class PaymentService
         private readonly PaymentRepository $payments,
         private readonly MidtransSnapClient $midtrans,
         private readonly TableSessionService $tableSessions,
+        private readonly ShiftService $shifts,
     ) {}
 
-    public function startOnlinePayment(string $sessionId): array
+    /**
+     * "Pembayaran Online" di layar kasir: untuk bungkus kasir, sesi QR yang memilih tunai,
+     * maupun sesi QR yang memilih online. Percobaan lama dicocokkan dulu dengan Midtrans agar
+     * yang sudah lunas tidak ditagih lagi dan yang kedaluwarsa bisa diulang.
+     */
+    public function startForStaff(string $sessionId, string $staffId): array
     {
-        $attempt = $this->db->transaction(function (Transaction $tx) use ($sessionId) {
+        try {
+            if ($this->refreshForStaff($sessionId)['status'] === 'PAID') {
+                return ['status' => 'PAID', 'redirectUrl' => null];
+            }
+        } catch (ApiException $error) {
+            // Midtrans sedang tidak bisa dicek: link yang masih PENDING tetap boleh ditampilkan ulang.
+            if ($error->status < 500) {
+                throw $error;
+            }
+        }
+
+        return $this->startOnlinePayment($sessionId, $staffId);
+    }
+
+    /**
+     * @param  ?string  $staffId  diisi bila dimulai kasir: sesi tanpa metode online dialihkan ke
+     *                            E_WALLET (metode semula dikembalikan bila percobaan gagal/dibatalkan).
+     */
+    public function startOnlinePayment(string $sessionId, ?string $staffId = null): array
+    {
+        $attempt = $this->db->transaction(function (Transaction $tx) use ($sessionId, $staffId) {
             $session = $this->sessions->findOrFail($sessionId, $tx, 'Sesi tidak ditemukan.');
-            if ($session['status'] !== Status::SESSION_BILL_REQUESTED || ! in_array($session['paymentMethod'] ?? null, ['E_WALLET', 'M_BANKING'], true)) {
+            $method = $session['paymentMethod'] ?? null;
+            $isOnline = in_array($method, TableSessionService::GATEWAY_METHODS, true);
+            if ($session['status'] !== Status::SESSION_BILL_REQUESTED || (! $isOnline && $staffId === null)) {
                 throw ApiException::invalidTransition($session['status'], 'PAYMENT_PENDING');
+            }
+            $origin = [];
+            if (! $isOnline) {
+                // Sama seperti tunai: penjualan yang dimulai kasir harus punya shift.
+                $this->shifts->assertActive($tx, $staffId);
+                $origin = ['initiatedBy' => $staffId, 'previousMethod' => $method];
+                $method = 'E_WALLET';
             }
 
             $orders = $this->orders->forSession($sessionId, $tx);
@@ -49,6 +90,16 @@ class PaymentService
                     }
                     throw new ApiException(409, 'PAYMENT_IN_PROGRESS', 'Pembayaran sedang disiapkan. Coba beberapa saat lagi.');
                 }
+                if ($activePayment && ($activePayment['status'] ?? null) === 'CREATING') {
+                    // Kasir dan pelanggan bisa menekan bayar bersamaan: jangan membuat dua transaksi.
+                    if ($this->isBeingCreated($activePayment)) {
+                        throw new ApiException(409, 'PAYMENT_IN_PROGRESS', 'Pembayaran sedang disiapkan. Coba beberapa saat lagi.');
+                    }
+                    if (! empty($activePayment['initiatedBy'])) {
+                        $origin = ['initiatedBy' => $activePayment['initiatedBy'], 'previousMethod' => $activePayment['previousMethod'] ?? null];
+                    }
+                    $tx->update('payments', $activePaymentId, ['status' => 'FAILED', 'failureReason' => 'superseded']);
+                }
             }
 
             $paymentId = (string) Str::uuid();
@@ -56,15 +107,15 @@ class PaymentService
             $payment = $tx->create('payments', [
                 'sessionId' => $sessionId,
                 'tableNumber' => $session['tableNumber'],
-                'method' => $session['paymentMethod'],
+                'method' => $method,
                 'gateway' => 'MIDTRANS',
                 'providerOrderId' => $providerOrderId,
                 'totalAmount' => $amount,
                 'status' => 'CREATING',
                 'createdAt' => CarbonImmutable::now(),
                 'paidAt' => null,
-            ], $paymentId);
-            $tx->update('table_sessions', $sessionId, ['onlinePaymentId' => $paymentId]);
+            ] + $origin, $paymentId);
+            $tx->update('table_sessions', $sessionId, ['onlinePaymentId' => $paymentId, 'paymentMethod' => $method]);
 
             return $payment;
         });
@@ -118,6 +169,7 @@ class PaymentService
             'totalAmount' => (int) $payment['totalAmount'],
             'providerOrderId' => $payment['providerOrderId'] ?? null,
             'redirectUrl' => $status === 'PENDING' ? ($payment['redirectUrl'] ?? null) : null,
+            'startedByStaff' => ! empty($payment['initiatedBy']),
         ];
     }
 
@@ -136,7 +188,7 @@ class PaymentService
             if (! in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)) {
                 return;
             }
-            $this->applyProviderStatus($payment, $this->verifiedStatus($payment));
+            $this->applyCheckedStatus($payment, $this->midtrans->transactionStatus($payment['providerOrderId']));
 
             return;
         }
@@ -168,7 +220,100 @@ class PaymentService
             return ['status' => $payment['status'] ?? 'UNKNOWN'];
         }
 
-        $status = $this->verifiedStatus($payment);
+        return $this->applyCheckedStatus($payment, $this->midtrans->transactionStatus($payment['providerOrderId']));
+    }
+
+    /**
+     * Pengecekan status dari layar kasir (dipanggil berkala). Berbeda dari versi pelanggan:
+     * sesi yang sudah tertutup oleh notifikasi tetap dijawab, dan halaman Snap yang metodenya
+     * belum dipilih dianggap PENDING. NONE = tidak ada percobaan berjalan (gagal/dibatalkan/belum mulai).
+     */
+    public function refreshForStaff(string $sessionId): array
+    {
+        $session = $this->sessions->findOrFail($sessionId, message: 'Sesi tidak ditemukan.');
+        if (empty($session['onlinePaymentId'])) {
+            return ['status' => 'NONE'];
+        }
+        $payment = $this->payments->findOrFail($session['onlinePaymentId']);
+        if (! in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)) {
+            return ['status' => $payment['status'] ?? 'NONE'];
+        }
+
+        $status = $this->midtrans->findTransactionStatus($payment['providerOrderId']);
+        if ($status !== null) {
+            return $this->applyCheckedStatus($payment, $status);
+        }
+        if ($payment['createdAt'] < CarbonImmutable::now()->subHours(self::SNAP_PAGE_TTL_HOURS)) {
+            $this->markAttemptFailed($payment['id'], 'expire');
+
+            return ['status' => 'FAILED'];
+        }
+
+        return ['status' => 'PENDING'];
+    }
+
+    /**
+     * Kasir membatalkan pembayaran online yang ia mulai (pelanggan ganti ke tunai / batal pesan).
+     * Transaksi dimatikan di Midtrans lebih dulu agar link lama tidak bisa dibayar setelah tunai diterima.
+     */
+    public function cancelForStaff(string $sessionId): array
+    {
+        $session = $this->sessions->findOrFail($sessionId, message: 'Sesi tidak ditemukan.');
+        $payment = empty($session['onlinePaymentId']) ? null : $this->payments->find($session['onlinePaymentId']);
+        if (
+            $session['status'] !== Status::SESSION_BILL_REQUESTED
+            || ! $payment
+            || ! in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)
+        ) {
+            throw new ApiException(409, 'PAYMENT_NOT_PENDING', 'Tidak ada pembayaran online yang sedang menunggu.');
+        }
+        if (empty($payment['initiatedBy'])) {
+            throw new ApiException(409, 'ONLINE_PAYMENT_REQUIRED', 'Pembayaran online ini dipilih pelanggan dan tidak bisa dibatalkan kasir.');
+        }
+        if ($this->isBeingCreated($payment)) {
+            throw new ApiException(409, 'PAYMENT_IN_PROGRESS', 'Pembayaran sedang disiapkan. Coba beberapa saat lagi.');
+        }
+
+        $status = $this->midtrans->findTransactionStatus($payment['providerOrderId']);
+        if ($status !== null) {
+            $result = $this->applyCheckedStatus($payment, $status);
+            if ($result['status'] !== 'PENDING') {
+                return $result;
+            }
+        }
+
+        $cancelled = $status === null && (empty($payment['snapToken']) || $this->midtrans->cancelSnapToken($payment['snapToken']));
+        if (! $cancelled && ! $this->midtrans->cancelTransaction($payment['providerOrderId'])) {
+            // Bisa jadi baru saja lunas; bila masih menunggu, percobaan tidak boleh dilepas.
+            $result = $this->refreshForStaff($sessionId);
+            if ($result['status'] !== 'PENDING') {
+                return $result;
+            }
+            throw new ApiException(409, 'PAYMENT_CANCEL_FAILED', 'Midtrans belum bisa membatalkan pembayaran ini. Coba lagi beberapa saat.');
+        }
+        $this->markAttemptFailed($payment['id'], 'cancelled_by_staff');
+
+        return ['status' => 'FAILED'];
+    }
+
+    /** Percobaan yang permintaan ke Midtrans-nya kemungkinan masih berjalan. */
+    private function isBeingCreated(array $payment): bool
+    {
+        return $payment['status'] === 'CREATING'
+            && $payment['createdAt'] > CarbonImmutable::now()->subSeconds(self::CREATING_GRACE_SECONDS);
+    }
+
+    /** Mencocokkan jawaban status Midtrans dengan tagihan, lalu menerapkannya. */
+    private function applyCheckedStatus(array $payment, array $status): array
+    {
+        if (
+            ($status['order_id'] ?? null) !== $payment['providerOrderId']
+            || ! is_numeric($status['gross_amount'] ?? null)
+            || (float) $status['gross_amount'] !== (float) $payment['totalAmount']
+        ) {
+            throw new ApiException(502, 'PAYMENT_STATUS_MISMATCH', 'Data status pembayaran tidak sesuai dengan tagihan.');
+        }
+
         $this->applyProviderStatus($payment, $status);
 
         $transactionStatus = $status['transaction_status'] ?? '';
@@ -180,21 +325,6 @@ class PaymentService
         }
 
         return ['status' => 'PENDING'];
-    }
-
-    /** Status transaksi langsung dari Midtrans, dicocokkan dengan tagihan. */
-    private function verifiedStatus(array $payment): array
-    {
-        $status = $this->midtrans->transactionStatus($payment['providerOrderId']);
-        if (
-            ($status['order_id'] ?? null) !== $payment['providerOrderId']
-            || ! is_numeric($status['gross_amount'] ?? null)
-            || (float) $status['gross_amount'] !== (float) $payment['totalAmount']
-        ) {
-            throw new ApiException(502, 'PAYMENT_STATUS_MISMATCH', 'Data status pembayaran tidak sesuai dengan tagihan.');
-        }
-
-        return $status;
     }
 
     private function applyProviderStatus(array $payment, array $notification): void
@@ -228,7 +358,11 @@ class PaymentService
             $tx->update('payments', $paymentId, ['status' => 'FAILED', 'failureReason' => $reason]);
             $session = $this->sessions->find($payment['sessionId'], $tx);
             if ($session && ($session['onlinePaymentId'] ?? null) === $paymentId) {
-                $tx->update('table_sessions', $session['id'], ['onlinePaymentId' => null]);
+                $changes = ['onlinePaymentId' => null];
+                if (! empty($payment['initiatedBy'])) {
+                    $changes['paymentMethod'] = $payment['previousMethod'] ?? null;
+                }
+                $tx->update('table_sessions', $session['id'], $changes);
             }
         });
     }

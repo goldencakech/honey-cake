@@ -62,12 +62,12 @@ class PaymentController extends Controller
         return ApiResponse::ok($this->payments->refreshOnlinePayment($this->auth($request)->sessionId));
     }
 
-    /** Kasir membuat atau mengambil ulang link Midtrans untuk sesi BILL_REQUESTED. */
+    /** Kasir memulai atau mengambil ulang pembayaran Midtrans untuk sesi BILL_REQUESTED. */
     #[OA\Post(
         path: '/v1/sessions/{id}/payment',
         operationId: 'startSessionPayment',
-        summary: 'Buat atau ambil ulang link Midtrans untuk sesi',
-        description: 'Role: cashier (admin selalu boleh).',
+        summary: 'Mulai atau ambil ulang pembayaran Midtrans untuk sesi',
+        description: 'Role: cashier (admin selalu boleh). Status PAID tanpa link bila ternyata sudah lunas.',
         security: [['bearerAuth' => []]],
         tags: ['Payments'],
         parameters: [
@@ -78,15 +78,67 @@ class PaymentController extends Controller
             new ErrorResponse(401),
             new ErrorResponse(403),
             new ErrorResponse(404),
-            new ErrorResponse(409, 'Status sesi tidak sesuai atau pembayaran sedang disiapkan'),
+            new ErrorResponse(409, 'Status sesi tidak sesuai, shift belum dibuka, atau pembayaran sedang disiapkan'),
             new ErrorResponse(422),
             new ErrorResponse(502, 'Midtrans gagal menjawab'),
             new ErrorResponse(503, 'Kunci Midtrans belum diisi'),
         ],
     )]
-    public function startForSession(string $id): JsonResponse
+    public function startForSession(Request $request, string $id): JsonResponse
     {
-        return ApiResponse::ok($this->payments->startOnlinePayment($id));
+        return ApiResponse::ok($this->payments->startForStaff($id, $this->auth($request)->userId));
+    }
+
+    /** Kasir memeriksa status Midtrans; pelunasan langsung dicatat bila sudah settlement. */
+    #[OA\Post(
+        path: '/v1/sessions/{id}/payment/refresh',
+        operationId: 'refreshSessionPayment',
+        summary: 'Cek status pembayaran Midtrans untuk sesi',
+        description: 'Role: cashier (admin selalu boleh). Pelunasan langsung dicatat bila Midtrans sudah mengonfirmasi. NONE = tidak ada pembayaran berjalan.',
+        security: [['bearerAuth' => []]],
+        tags: ['Payments'],
+        parameters: [
+            new PathId('ID sesi'),
+        ],
+        responses: [
+            new DataResponse('PaymentStatus', 'Status pembayaran terbaru'),
+            new ErrorResponse(401),
+            new ErrorResponse(403),
+            new ErrorResponse(404),
+            new ErrorResponse(409, 'Sesi tidak dapat menerima pembayaran'),
+            new ErrorResponse(502, 'Midtrans gagal menjawab'),
+            new ErrorResponse(503, 'Kunci Midtrans belum diisi'),
+        ],
+    )]
+    public function refreshForSession(string $id): JsonResponse
+    {
+        return ApiResponse::ok($this->payments->refreshForStaff($id));
+    }
+
+    /** Kasir membatalkan pembayaran Midtrans yang ia mulai dan belum dibayar. */
+    #[OA\Post(
+        path: '/v1/sessions/{id}/payment/cancel',
+        operationId: 'cancelSessionPayment',
+        summary: 'Batalkan pembayaran Midtrans yang dimulai kasir',
+        description: 'Role: cashier (admin selalu boleh). Pembayaran online yang dipilih pelanggan tidak bisa dibatalkan kasir.',
+        security: [['bearerAuth' => []]],
+        tags: ['Payments'],
+        parameters: [
+            new PathId('ID sesi'),
+        ],
+        responses: [
+            new DataResponse('PaymentStatus', 'FAILED = berhasil dibatalkan, PAID = ternyata sudah dibayar'),
+            new ErrorResponse(401),
+            new ErrorResponse(403),
+            new ErrorResponse(404),
+            new ErrorResponse(409, 'Tidak ada pembayaran yang menunggu, dipilih pelanggan, atau ditolak Midtrans'),
+            new ErrorResponse(502, 'Midtrans gagal menjawab'),
+            new ErrorResponse(503, 'Kunci Midtrans belum diisi'),
+        ],
+    )]
+    public function cancelForSession(string $id): JsonResponse
+    {
+        return ApiResponse::ok($this->payments->cancelForStaff($id));
     }
 
     #[OA\Post(

@@ -96,6 +96,12 @@ class ShiftService
         return $shift['id'];
     }
 
+    /** Memastikan staf memegang shift aktif sebelum memulai pembayaran yang belum lunas (Midtrans di kasir). */
+    public function assertActive(Transaction $tx, string $staffId): void
+    {
+        $this->requireActive($tx, $staffId, null);
+    }
+
     /**
      * Pembayaran yang dikonfirmasi gateway (Midtrans), bukan kasir. Notifikasi bisa
      * datang kapan saja, jadi shift tidak diwajibkan dan tidak dicek pemiliknya:
