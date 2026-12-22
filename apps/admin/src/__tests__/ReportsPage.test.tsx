@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReportsPage, type DailyReport } from '../pages/ReportsPage';
 import { api } from '../lib/api';
@@ -58,5 +58,36 @@ describe('ReportsPage tabel transaksi', () => {
     const amount = within(table).getByText(/Rp\s?117\.000/);
     expect(amount.closest('td')).toHaveClass('whitespace-nowrap');
     expect(within(table).getByText(/Komisi Rp\s?23\.400/)).toBeInTheDocument();
+  });
+});
+
+describe('ReportsPage cetak', () => {
+  const open = async (report: DailyReport) => {
+    vi.mocked(api.get).mockResolvedValue(report);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ReportsPage />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('transactions-scroll');
+  };
+
+  it('mencetak tanggal laporan tanpa tombol dan kolom tanggal', async () => {
+    await open(REPORT);
+
+    expect(screen.getByText('Tanggal laporan: Rabu, 9 Desember 2026')).toHaveClass('hidden', 'print:block');
+    expect(screen.getByRole('button', { name: 'Cetak' }).closest('.print\\:hidden')).not.toBeNull();
+    expect(screen.getByLabelText('Tanggal laporan').closest('.print\\:hidden')).not.toBeNull();
+  });
+
+  it('bagian impor hanya tercetak bila ada transaksi di luar kasir', async () => {
+    const heading = () => screen.getByText('Transaksi di luar kasir');
+    await open(REPORT);
+    expect(heading().closest('.print\\:hidden')).not.toBeNull();
+    cleanup();
+
+    const sale = { id: 'd1', provider: 'GOFOOD' as const, externalOrderId: 'GF-9', gross: 50000, deductions: 10000, net: 40000 };
+    await open({ ...REPORT, delivery: { ...REPORT.delivery, sales: [sale] } });
+    expect(heading().closest('.print\\:hidden')).toBeNull();
   });
 });

@@ -49,6 +49,10 @@ const METHOD_ICON: Record<PaymentMethod, typeof Wallet> = { M_BANKING: Landmark,
 const CHANNEL_ICON: Record<OrderChannel, typeof Wallet> = { DINE_IN: Utensils, TAKEAWAY: Package, ONLINE: Bike };
 const CHANNELS: OrderChannel[] = ['DINE_IN', 'TAKEAWAY', 'ONLINE'];
 
+/** "2026-12-23" → "Rabu, 23 Desember 2026" (dibaca sebagai tanggal lokal, bukan UTC). */
+const longDate = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
 export function ReportsPage() {
   const [date, setDate] = useState(isoDate());
   const report = useQuery({
@@ -65,7 +69,9 @@ export function ReportsPage() {
         description="Seluruh transaksi kasir: makan di tempat, bungkus, serta pesanan GoFood, GrabFood, dan ShopeeFood."
         actions={
           <>
-            <Input type="date" value={date} max={isoDate()} onChange={(e) => e.target.value && setDate(e.target.value)} className="w-44" />
+            <div className="w-44">
+              <Input type="date" aria-label="Tanggal laporan" value={date} max={isoDate()} onChange={(e) => e.target.value && setDate(e.target.value)} />
+            </div>
             <Button variant="secondary" icon={<Printer className="size-4" />} onClick={() => window.print()}>
               Cetak
             </Button>
@@ -78,10 +84,11 @@ export function ReportsPage() {
       ) : report.isLoading || !r ? (
         <PageLoader />
       ) : (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Total penjualan (semua channel)" value={formatRupiah(r.totalSales)} icon={<Wallet className="size-5" />} accent="olive"
-              hint={`${r.paidSessions} transaksi`} />
+        <div className="space-y-6 print:space-y-4">
+          <p className="hidden text-sm font-semibold text-wood-deep print:block">Tanggal laporan: {longDate(r.date)}</p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4 print:gap-2">
+            <StatCard label="Total penjualan" value={formatRupiah(r.totalSales)} icon={<Wallet className="size-5" />} accent="olive"
+              hint={`${r.paidSessions} transaksi · semua channel`} />
             {CHANNELS.map((c) => {
               const Icon = CHANNEL_ICON[c];
               return (
@@ -91,7 +98,7 @@ export function ReportsPage() {
             })}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4 print:gap-2">
             {(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map((m) => {
               const Icon = METHOD_ICON[m];
               return (
@@ -106,10 +113,10 @@ export function ReportsPage() {
             })}
           </div>
 
-          <Card>
+          <Card className="print:break-inside-avoid">
             <CardHeader title="Pesanan online per platform" subtitle="Kotor dari harga menu, komisi dari input kasir atau impor CSV merchant." />
-            <div className="overflow-x-auto">
-              <table className="mt-3 w-full min-w-[520px] text-sm">
+            <div className="overflow-x-auto print:overflow-visible">
+              <table className="mt-3 w-full min-w-[520px] text-sm print:min-w-0">
                 <thead className="border-y border-beige bg-cream/70 text-left text-xs uppercase tracking-[0.08em] text-ink-faint">
                   <tr>
                     <th className="px-5 py-2.5 font-medium">Platform</th>
@@ -141,7 +148,7 @@ export function ReportsPage() {
           </Card>
 
           {/* minmax(0, …) + min-w-0: tabel lebar tidak memaksa kolom grid melebar lalu terpotong; ia di-scroll di kartunya. */}
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] print:block print:space-y-4">
             <Card className="min-w-0">
               <CardHeader title="Menu terjual" subtitle={`${r.items.reduce((s, i) => s + i.quantity, 0)} porsi dari ${r.paidSessions} transaksi semua channel`} />
               {r.items.length === 0 ? (
@@ -171,8 +178,8 @@ export function ReportsPage() {
               {r.payments.length === 0 ? (
                 <EmptyState title="Belum ada transaksi" className="py-12" />
               ) : (
-                <div className="overflow-x-auto" data-testid="transactions-scroll">
-                  <table className="mt-3 w-full min-w-[620px] text-sm">
+                <div className="overflow-x-auto print:overflow-visible" data-testid="transactions-scroll">
+                  <table className="mt-3 w-full min-w-[620px] text-sm print:min-w-0">
                     <thead className="border-y border-beige bg-cream/70 text-left text-xs uppercase tracking-[0.08em] text-ink-faint">
                       <tr>
                         <th className="px-4 py-2.5 font-medium">Waktu</th>
