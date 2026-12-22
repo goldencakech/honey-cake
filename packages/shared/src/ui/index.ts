@@ -7,5 +7,6 @@ export * from './Field';
 export * from './Modal';
 export * from './Toast';
 export * from './EmptyState';
+export * from './LoadError';
 export * from './Logo';
 export * from './MenuThumb';
