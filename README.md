@@ -88,7 +88,8 @@ Atur `MIDTRANS_SERVER_KEY` (Server Key sandbox, berawalan `SB-Mid-server-`) dan 
 di `server/.env`. Pilih metode E-Wallet atau M-Banking pada tagihan pelanggan untuk membuka checkout Snap; metode
 Tunai tetap dibayar di kasir. Sesi online hanya ditutup setelah backend memverifikasi signature, jumlah, dan status
 notifikasi; jangan menganggap redirect kembali dari browser sebagai bukti pembayaran. Client Key tidak diperlukan
-untuk alur redirect ini, dan signature notifikasi diverifikasi dengan Server Key (tidak ada secret terpisah).
+untuk alur redirect ini, dan signature notifikasi diverifikasi dengan Server Key. Bila
+tidak cocok, isi notifikasi diabaikan dan status pembayaran diambil langsung dari Midtrans.
 
 URL notifikasi harus berupa HTTPS publik yang dapat diakses Midtrans. Saat pengembangan lokal, buka tunnel ke API:
 
@@ -144,6 +145,29 @@ Vitest + React Testing Library: store keranjang, kartu menu, dan form login.
    ```
 4. `php artisan honeycake:seed` (tanpa `--fresh`, yang hanya untuk emulator).
 5. Jalankan scheduler untuk merapikan sesi kedaluwarsa: `php artisan schedule:work`.
+
+## Deploy dengan Docker
+
+`compose.yaml` menjalankan `api` (Laravel + PHP-FPM), `scheduler` (sesi kedaluwarsa), dan `web` (Nginx: customer
+di port 8080, admin di port 8081, `/api/v1` diteruskan ke `api`). Data tetap di Firestore asli, jadi siapkan dulu
+langkah 1–3 pada bagian [Memakai Firestore asli](#memakai-firestore-asli).
+
+```bash
+bash docker/setup.sh    # membuat .env (menanyakan JSON Firebase dan kunci Midtrans), build, start, lalu cek
+sudo docker compose exec api php artisan honeycake:seed    # opsional, hanya untuk Firestore yang masih kosong
+```
+
+Nilai lain ada di `.env`; petunjuknya di [.env.example](.env.example).
+
+- **Memperbarui**: `git pull && sudo docker compose up -d --build`. Setelah mengubah `.env`: `sudo docker compose up -d`.
+- **Log**: `sudo docker compose logs -f api`.
+- **HTTPS**: secara bawaan port hanya terbuka di `127.0.0.1`. Setelah kedua domain mengarah ke server (port 80/443),
+  isi `CUSTOMER_DOMAIN`, `ADMIN_DOMAIN`, dan `COMPOSE_PROFILES=https` di `.env`; Caddy mengurus sertifikatnya.
+- **Tanpa membuka port**: pakai Cloudflare Tunnel;
+  isi `TUNNEL_TOKEN`, arahkan domain customer ke `http://web:80` dan domain admin ke `http://web:81`, lalu jalankan
+  `sudo docker compose --profile tunnel up -d`.
+- Setelah domain aktif, sesuaikan juga `CUSTOMER_APP_URL`, `ADMIN_APP_URL`, dan `MIDTRANS_NOTIFICATION_URL`.
+- **Cek API**: dokumentasi Swagger ada di `/api/documentation` pada kedua domain dan terbuka untuk umum.
 
 ## Catatan implementasi
 

@@ -109,6 +109,29 @@ class CashierMidtransTest extends FeatureTestCase
         $this->assertSame(1, $stats['paidSessions']);
     }
 
+    public function test_unsigned_notification_settles_cashier_payment_after_checking_midtrans(): void
+    {
+        $menu = $this->menu();
+        $midtrans = $this->fakeMidtrans();
+        $this->openShift();
+        $id = $this->takeaway($menu['id'])['session']['id'];
+        $this->payment($id)->assertOk();
+        $notification = [
+            'order_id' => $this->attempts($id)[0]['providerOrderId'], 'status_code' => '200', 'gross_amount' => '35000.00',
+            'transaction_status' => 'settlement', 'signature_key' => 'kunci-lain',
+        ];
+
+        $midtrans->status = 'pending';
+        $this->postJson('/api/v1/payments/midtrans/notification', $notification)->assertOk();
+        $this->assertSame('BILL_REQUESTED', $this->sessionDoc($id)['status']);
+
+        $midtrans->status = 'settlement';
+        $this->postJson('/api/v1/payments/midtrans/notification', $notification)->assertOk();
+        $this->assertSame('CLOSED', $this->sessionDoc($id)['status']);
+        $this->assertSame('PAID', $this->attempts($id)[0]['status']);
+        $this->as($this->cashier)->getJson('/api/v1/shifts/current')->assertOk()->assertJsonPath('data.sales.E_WALLET', 35000);
+    }
+
     public function test_dine_in_cash_bill_can_go_online_and_back_to_cash(): void
     {
         $menu = $this->menu();

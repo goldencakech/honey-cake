@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Plus, UserCheck } from 'lucide-react';
+import { KeyRound, Plus, UserCheck } from 'lucide-react';
 import { ROLE_LABEL, errorMessage, formatDate, type Role, type User } from '@honeycake/shared';
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, PageLoader, Select, Switch, cn, toast } from '@honeycake/shared/ui';
 import { PageHeader } from '../components/PageHeader';
@@ -15,8 +15,9 @@ const ROLES = Object.keys(ROLE_LABEL) as Role[];
 export function UsersPage() {
   const me = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'pending' | 'all'>('all');
+  const [tab, setTab] = useState<'inactive' | 'all'>('all');
   const [creating, setCreating] = useState(false);
+  const [resetting, setResetting] = useState<User | null>(null);
   const [roleDraft, setRoleDraft] = useState<Record<string, Role>>({});
 
   const users = useQuery({ queryKey: ['users'], queryFn: () => api.page<User>('/users', { limit: 100 }) });
@@ -32,14 +33,14 @@ export function UsersPage() {
   });
 
   const all = users.data?.items ?? [];
-  const pending = all.filter((u) => !u.isActive);
-  const list = tab === 'pending' ? pending : all;
+  const inactive = all.filter((u) => !u.isActive);
+  const list = tab === 'inactive' ? inactive : all;
 
   return (
     <>
       <PageHeader
         title="Akun Staff"
-        description="Aktifkan akun hasil registrasi dan tetapkan role."
+        description="Buat akun staff, atur role, dan reset password."
         actions={
           <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
             Tambah akun
@@ -51,7 +52,7 @@ export function UsersPage() {
         {(
           [
             ['all', `Semua (${all.length})`],
-            ['pending', `Menunggu aktivasi (${pending.length})`],
+            ['inactive', `Nonaktif (${inactive.length})`],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -97,7 +98,7 @@ export function UsersPage() {
                     <p className="mt-0.5 text-xs text-ink-faint">Dibuat {formatDate(u.createdAt)}</p>
                   </div>
                   <Badge tone={u.isActive ? 'olive' : 'honey'} dot>
-                    {u.isActive ? 'Aktif' : 'Menunggu'}
+                    {u.isActive ? 'Aktif' : 'Nonaktif'}
                   </Badge>
                 </div>
 
@@ -144,6 +145,15 @@ export function UsersPage() {
                     </Button>
                   )}
                 </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<KeyRound className="size-4" />}
+                  aria-label={`Reset password ${u.name}`}
+                  onClick={() => setResetting(u)}
+                >
+                  Reset password
+                </Button>
               </Card>
             );
           })}
@@ -151,18 +161,21 @@ export function UsersPage() {
       )}
 
       <CreateUserDialog open={creating} onClose={() => setCreating(false)} />
+      {resetting && <ResetPasswordDialog user={resetting} self={resetting.id === me?.id} onClose={() => setResetting(null)} />}
     </>
   );
 }
 
+const passwordSchema = z
+  .string()
+  .min(8, 'Minimal 8 karakter')
+  .regex(/[A-Za-z]/, 'Harus mengandung huruf')
+  .regex(/\d/, 'Harus mengandung angka');
+
 const createSchema = z.object({
   name: z.string().trim().min(2, 'Nama minimal 2 karakter'),
   email: z.string().trim().email('Format email tidak valid'),
-  password: z
-    .string()
-    .min(8, 'Minimal 8 karakter')
-    .regex(/[A-Za-z]/, 'Harus mengandung huruf')
-    .regex(/\d/, 'Harus mengandung angka'),
+  password: passwordSchema,
   role: z.enum(['admin', 'waiter', 'cashier', 'kitchen']),
 });
 
@@ -225,6 +238,65 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
             ))}
           </Select>
         </Field>
+      </form>
+    </Modal>
+  );
+}
+
+const resetSchema = z
+  .object({ password: passwordSchema, confirmation: z.string() })
+  .refine((v) => v.password === v.confirmation, { message: 'Password tidak sama', path: ['confirmation'] });
+
+type ResetForm = z.infer<typeof resetSchema>;
+
+function ResetPasswordDialog({ user, self, onClose }: { user: User; self: boolean; onClose: () => void }) {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<ResetForm>({ resolver: zodResolver(resetSchema) });
+
+  const resetPassword = useMutation({
+    mutationFn: ({ password }: ResetForm) => api.post<User>(`/users/${user.id}/reset-password`, { password }),
+    onSuccess: () => {
+      toast.success(self ? 'Password diganti. Silakan masuk kembali.' : `Password ${user.name} diganti`);
+      onClose();
+      if (self) useAuthStore.getState().logout();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const submit = handleSubmit((v) => resetPassword.mutate(v));
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="sm"
+      title={`Reset password ${user.name}`}
+      description={
+        self
+          ? 'Anda akan keluar dan perlu masuk lagi dengan password baru.'
+          : 'Staff ini akan keluar dari semua perangkat. Sampaikan password barunya secara langsung.'
+      }
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Batal
+          </Button>
+          <Button loading={resetPassword.isPending} onClick={submit}>
+            Simpan password
+          </Button>
+        </>
+      }
+    >
+      <form className="space-y-4" onSubmit={submit} noValidate>
+        <Field label="Password baru" htmlFor="new-password" error={errors.password?.message} hint="Min. 8 karakter, berisi huruf & angka">
+          <Input id="new-password" type="password" autoComplete="new-password" invalid={!!errors.password} {...register('password')} />
+        </Field>
+        <Field label="Ulangi password baru" htmlFor="confirm-password" error={errors.confirmation?.message}>
+          <Input id="confirm-password" type="password" autoComplete="new-password" invalid={!!errors.confirmation} {...register('confirmation')} />
+        </Field>
+        <button type="submit" hidden />
       </form>
     </Modal>
   );

@@ -175,11 +175,24 @@ class PaymentService
 
     public function handleNotification(array $notification): void
     {
-        if (! $this->midtrans->hasValidSignature($notification)) {
-            throw new ApiException(401, 'INVALID_PAYMENT_SIGNATURE', 'Tanda tangan notifikasi pembayaran tidak valid.');
+        $signed = $this->midtrans->hasValidSignature($notification);
+        $orderId = $notification['order_id'] ?? null;
+        $payment = is_string($orderId) && $orderId !== '' ? $this->payments->firstByProviderOrderId($orderId) : null;
+
+        if (! $signed) {
+            // Midtrans bisa menandatangani dengan kunci selain Server Key. Isi notifikasi tidak
+            // dipercaya; status diambil ulang langsung dari Midtrans.
+            if (! $payment) {
+                throw new ApiException(401, 'INVALID_PAYMENT_SIGNATURE', 'Tanda tangan notifikasi pembayaran tidak valid.');
+            }
+            if (! in_array($payment['status'] ?? null, ['CREATING', 'PENDING'], true)) {
+                return;
+            }
+            $this->applyCheckedStatus($payment, $this->midtrans->transactionStatus($payment['providerOrderId']));
+
+            return;
         }
 
-        $payment = $this->payments->firstByProviderOrderId($notification['order_id']);
         if (! $payment) {
             throw ApiException::notFound('Pembayaran tidak ditemukan.');
         }

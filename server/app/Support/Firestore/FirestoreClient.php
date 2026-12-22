@@ -23,7 +23,8 @@ class FirestoreClient
         private readonly string $projectId,
         private readonly string $database = '(default)',
         private readonly ?string $emulatorHost = null,
-        private readonly ?string $credentialsPath = null,
+        /** Path file JSON service account, isi JSON-nya langsung, atau JSON yang di-base64. */
+        private readonly ?string $credentials = null,
         private readonly int $timeout = 10,
     ) {}
 
@@ -35,7 +36,7 @@ class FirestoreClient
             projectId: $config['project_id'],
             database: $config['database'],
             emulatorHost: $config['emulator_host'] ?: null,
-            credentialsPath: $config['credentials'] ?: null,
+            credentials: $config['credentials'] ?: null,
             timeout: $config['timeout'],
         );
     }
@@ -301,16 +302,48 @@ class FirestoreClient
             return 'owner';
         }
 
-        if (! $this->credentialsPath || ! is_file($this->credentialsPath)) {
-            throw new FirestoreException('FIREBASE_CREDENTIALS belum diatur atau file tidak ditemukan.');
-        }
+        $keyFile = $this->resolveCredentials();
 
-        return Cache::remember('firestore.access_token', now()->addMinutes(50), function () {
-            $credentials = new ServiceAccountCredentials(self::SCOPE, $this->credentialsPath);
+        return Cache::remember('firestore.access_token', now()->addMinutes(50), function () use ($keyFile) {
+            $credentials = new ServiceAccountCredentials(self::SCOPE, $keyFile);
             $token = $credentials->fetchAuthToken();
 
             return $token['access_token'] ?? throw new FirestoreException('Gagal memperoleh access token Firestore.');
         });
+    }
+
+    /**
+     * FIREBASE_CREDENTIALS boleh berupa path file (lokal), isi JSON langsung,
+     * atau JSON yang di-base64 (hosting tanpa file system, mis. Vercel).
+     *
+     * @return string|array<string, mixed> path file atau isi key service account
+     */
+    private function resolveCredentials(): string|array
+    {
+        $value = trim((string) $this->credentials);
+
+        if ($value === '') {
+            throw new FirestoreException('FIREBASE_CREDENTIALS belum diatur.');
+        }
+
+        if (! str_starts_with($value, '{')) {
+            if (is_file($value)) {
+                return $value;
+            }
+
+            $decoded = base64_decode($value, true);
+            if ($decoded === false || ! str_starts_with(ltrim($decoded), '{')) {
+                throw new FirestoreException('FIREBASE_CREDENTIALS bukan path file yang ada, JSON, atau JSON base64.');
+            }
+            $value = $decoded;
+        }
+
+        $json = json_decode($value, true);
+        if (! is_array($json) || ! isset($json['client_email'], $json['private_key'])) {
+            throw new FirestoreException('FIREBASE_CREDENTIALS bukan JSON service account yang valid.');
+        }
+
+        return $json;
     }
 
     private function ensureOk(Response $response): Response

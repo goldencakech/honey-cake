@@ -1,0 +1,12 @@
+# Hanya untuk docker/web.Dockerfile (server/ punya .dockerignore sendiri).
+*
+!package.json
+!package-lock.json
+!apps
+!packages
+!docker/nginx
+**/node_modules
+**/dist
+**/dev-dist
+**/.env*
+**/*.tsbuildinfo
