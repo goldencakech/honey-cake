@@ -16,8 +16,8 @@ class AuthService
         private readonly JwtService $jwt,
     ) {}
 
-    /** Register staff: akun selalu nonaktif & tanpa role sampai diaktifkan Admin. */
-    public function register(string $name, string $email, string $password): array
+    /** Akun hanya dibuat oleh Admin dan langsung aktif. */
+    public function createActive(string $name, string $email, string $password, string $role): array
     {
         $now = now();
 
@@ -25,21 +25,12 @@ class AuthService
             'name' => $name,
             'email' => $email,
             'passwordHash' => Hash::make($password),
-            'role' => null,
-            'isActive' => false,
+            'role' => $role,
+            'isActive' => true,
             'tokenVersion' => 1,
             'createdAt' => $now,
             'updatedAt' => $now,
         ]);
-    }
-
-    /** Akun dibuat Admin: langsung aktif dengan role tertentu. */
-    public function createActive(string $name, string $email, string $password, string $role): array
-    {
-        $user = $this->register($name, $email, $password);
-        $this->users->update($user['id'], ['role' => $role, 'isActive' => true]);
-
-        return array_merge($user, ['role' => $role, 'isActive' => true]);
     }
 
     /** @return array{user: array, token: string} */
@@ -53,7 +44,7 @@ class AuthService
         }
 
         if (! $user['isActive'] || ! $user['role']) {
-            throw new ApiException(403, 'ACCOUNT_INACTIVE', 'Akun belum diaktifkan oleh Admin.');
+            throw new ApiException(403, 'ACCOUNT_INACTIVE', 'Akun tidak aktif. Hubungi Admin.');
         }
 
         return ['user' => $user, 'token' => $this->jwt->issueStaffToken($user)];
@@ -68,6 +59,21 @@ class AuthService
             'updatedAt' => now(),
         ]);
         $this->forgetCachedUser($userId);
+    }
+
+    /** Mengganti password oleh Admin; semua token lama ikut dicabut. */
+    public function resetPassword(string $userId, string $password): array
+    {
+        $user = $this->users->findOrFail($userId, message: 'Akun tidak ditemukan.');
+        $changes = [
+            'passwordHash' => Hash::make($password),
+            'tokenVersion' => (int) ($user['tokenVersion'] ?? 1) + 1,
+            'updatedAt' => now(),
+        ];
+        $this->users->update($userId, $changes);
+        $this->forgetCachedUser($userId);
+
+        return array_merge($user, $changes);
     }
 
     /** Data user untuk verifikasi token, di-cache singkat agar hemat pembacaan Firestore. */

@@ -3,53 +3,69 @@
 namespace Tests\Feature;
 
 use App\Repositories\UserRepository;
+use App\Services\AuthService;
 use Firebase\JWT\JWT;
 
 class AuthTest extends FeatureTestCase
 {
-    private function registerPayload(array $overrides = []): array
+    private function accountPayload(array $overrides = []): array
     {
         return array_merge([
             'name' => 'Ayu Waiter',
             'email' => 'ayu@honeycake.com',
             'password' => self::PASSWORD,
-            'password_confirmation' => self::PASSWORD,
+            'role' => 'waiter',
         ], $overrides);
     }
 
-    /** TC-AUTH-01 */
-    public function test_register_creates_inactive_account_with_bcrypt_hash(): void
+    /** TC-AUTH-01: akun hanya bisa dibuat Admin; pendaftaran mandiri tidak ada. */
+    public function test_only_admin_can_create_accounts(): void
     {
-        $response = $this->postJson('/api/v1/auth/register', $this->registerPayload())
+        $this->postJson('/api/v1/auth/register', $this->accountPayload())->assertNotFound();
+        $this->assertError($this->postJson('/api/v1/users', $this->accountPayload()), 401, 'UNAUTHORIZED');
+        $this->assertError($this->as($this->staff('cashier')['token'])->postJson('/api/v1/users', $this->accountPayload()), 403, 'FORBIDDEN');
+
+        $response = $this->as($this->staff('admin')['token'])->postJson('/api/v1/users', $this->accountPayload())
             ->assertCreated()
-            ->assertJsonPath('data.isActive', false);
+            ->assertJsonPath('data.isActive', true)
+            ->assertJsonPath('data.role', 'waiter');
 
         $user = $this->app->make(UserRepository::class)->find($response->json('data.id'));
-        $this->assertFalse($user['isActive']);
-        $this->assertNull($user['role']);
         $this->assertStringStartsWith('$2y$', $user['passwordHash']);
         $this->assertArrayNotHasKey('passwordHash', $response->json('data'));
     }
 
     /** TC-AUTH-02 */
-    public function test_register_with_existing_email_returns_409(): void
+    public function test_create_account_with_existing_email_returns_409(): void
     {
-        $this->postJson('/api/v1/auth/register', $this->registerPayload())->assertCreated();
+        $admin = $this->staff('admin')['token'];
+        $this->as($admin)->postJson('/api/v1/users', $this->accountPayload())->assertCreated();
 
         $this->assertError(
-            $this->postJson('/api/v1/auth/register', $this->registerPayload(['email' => 'AYU@honeycake.com'])),
+            $this->as($admin)->postJson('/api/v1/users', $this->accountPayload(['email' => 'AYU@honeycake.com'])),
             409,
             'EMAIL_TAKEN',
         );
     }
 
-    public function test_register_rejects_role_escalation_field(): void
+    public function test_admin_resets_password_and_revokes_old_tokens(): void
     {
-        $this->assertError(
-            $this->postJson('/api/v1/auth/register', $this->registerPayload(['role' => 'admin'])),
-            422,
-            'VALIDATION_ERROR',
-        );
+        $admin = $this->staff('admin')['token'];
+        $waiter = $this->staff('waiter', 'ayu@honeycake.com');
+        $url = "/api/v1/users/{$waiter['user']['id']}/reset-password";
+        $login = fn (string $password) => $this->flushHeaders()->postJson('/api/v1/auth/login', ['email' => 'ayu@honeycake.com', 'password' => $password]);
+
+        $this->assertError($this->as($waiter['token'])->postJson($url, ['password' => 'Baru12345']), 403, 'FORBIDDEN');
+        $this->assertError($this->as($admin)->postJson($url, ['password' => 'pendek1']), 422, 'VALIDATION_ERROR');
+        $this->assertError($this->as($admin)->postJson('/api/v1/users/tidak-ada/reset-password', ['password' => 'Baru12345']), 404, 'NOT_FOUND');
+        $this->as($waiter['token'])->getJson('/api/v1/auth/me')->assertOk();
+
+        $response = $this->as($admin)->postJson($url, ['password' => 'Baru12345'])->assertOk();
+        $this->assertArrayNotHasKey('passwordHash', $response->json('data'));
+
+        $this->assertError($this->as($waiter['token'])->getJson('/api/v1/auth/me'), 401, 'INVALID_TOKEN');
+        $this->assertError($login(self::PASSWORD), 401, 'UNAUTHORIZED');
+        $login('Baru12345')->assertOk()->assertJsonPath('data.user.role', 'waiter');
     }
 
     /** TC-AUTH-03 */
@@ -74,7 +90,8 @@ class AuthTest extends FeatureTestCase
     /** TC-AUTH-04 */
     public function test_login_inactive_or_wrong_password(): void
     {
-        $this->postJson('/api/v1/auth/register', $this->registerPayload())->assertCreated();
+        $user = $this->staff('waiter', 'ayu@honeycake.com')['user'];
+        $this->app->make(AuthService::class)->updateUser($user['id'], ['isActive' => false]);
 
         $this->assertError(
             $this->postJson('/api/v1/auth/login', ['email' => 'ayu@honeycake.com', 'password' => self::PASSWORD]),

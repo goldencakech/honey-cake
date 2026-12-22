@@ -1,0 +1,14 @@
+# HTTPS otomatis (Let's Encrypt) untuk kedua aplikasi. Domain diisi di .env.
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$CUSTOMER_DOMAIN} {
+	reverse_proxy web:80
+}
+
+{$ADMIN_DOMAIN} {
+	reverse_proxy web:81
+}

@@ -61,7 +61,7 @@ class JwtAuth
             throw ApiException::invalidToken('Token sudah dicabut. Silakan login kembali.');
         }
         if (! $user['isActive'] || ! $user['role']) {
-            throw new ApiException(403, 'ACCOUNT_INACTIVE', 'Akun belum diaktifkan oleh Admin.');
+            throw new ApiException(403, 'ACCOUNT_INACTIVE', 'Akun tidak aktif. Hubungi Admin.');
         }
 
         // Role selalu diambil dari database, bukan dari klaim/body.

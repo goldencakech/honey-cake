@@ -1,0 +1,18 @@
+.env*
+.git*
+node_modules
+vendor
+tests
+Dockerfile
+.dockerignore
+# Khusus Vercel
+api
+vercel.json
+bootstrap/cache/*.php
+storage/logs/*.log
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+# Kredensial Firebase
+*service-account*.json
+*-firebase-adminsdk-*.json

@@ -23,6 +23,8 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: '/index.html',
+        // Halaman milik server (Swagger), jangan diganti dengan aplikasi pelanggan.
+        navigateFallbackDenylist: [/^\/api\//, /^\/docs/],
         // Data API selalu diambil dari jaringan (tidak di-cache).
         runtimeCaching: [],
       },

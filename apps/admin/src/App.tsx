@@ -4,7 +4,6 @@ import { PageLoader, Toaster } from '@honeycake/shared/ui';
 import { Layout } from './components/Layout';
 import { RequireRole } from './components/RequireRole';
 import { LoginPage } from './pages/LoginPage';
-import { RegisterPage } from './pages/RegisterPage';
 import { homePath, useAuthStore } from './stores/auth';
 
 // Halaman dashboard dimuat terpisah agar bundle awal (login) tetap kecil.
@@ -31,7 +30,6 @@ export function App() {
       <Suspense fallback={<PageLoader />}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
         <Route
           element={
             <RequireRole roles={['waiter', 'kitchen', 'cashier']}>

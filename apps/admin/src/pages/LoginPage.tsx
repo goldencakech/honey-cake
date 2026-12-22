@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -42,7 +42,7 @@ export function LoginPage() {
     } catch (error) {
       setServerError(
         error instanceof ApiError && error.code === 'ACCOUNT_INACTIVE'
-          ? 'Akun Anda belum diaktifkan. Hubungi Admin untuk aktivasi dan penetapan role.'
+          ? 'Akun Anda tidak aktif. Hubungi Admin.'
           : errorMessage(error),
       );
     }
@@ -93,10 +93,7 @@ export function LoginPage() {
         </Button>
       </form>
       <p className="mt-8 text-center text-sm text-ink-soft">
-        Staff baru?{' '}
-        <Link to="/register" className="font-semibold text-olive hover:text-olive-dark">
-          Daftar akun
-        </Link>
+        Lupa password? Hubungi Admin untuk mengatur ulang.
       </p>
     </AuthLayout>
   );
