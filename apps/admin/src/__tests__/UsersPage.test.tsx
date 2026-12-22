@@ -12,14 +12,17 @@ vi.mock('../lib/api', () => ({ api: { page: vi.fn(), post: vi.fn(), patch: vi.fn
 const ADMIN: User = { id: 'u1', name: 'Admin', email: 'admin@honeycake.com', role: 'admin', isActive: true };
 const WAITER: User = { id: 'u2', name: 'Ayu', email: 'waiter@honeycake.com', role: 'waiter', isActive: true };
 
-async function openReset(name: string) {
+async function openDialog(button: string) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <UsersPage />
     </QueryClientProvider>,
   );
-  await userEvent.click(await screen.findByRole('button', { name: `Reset password ${name}` }));
+  await userEvent.click(await screen.findByRole('button', { name: button }));
 }
+
+const openReset = (name: string) => openDialog(`Reset password ${name}`);
+const openEdit = (name: string) => openDialog(`Edit akun ${name}`);
 
 async function fill(password: string, confirmation = password) {
   await userEvent.type(screen.getByLabelText('Password baru'), password);
@@ -56,5 +59,60 @@ describe('UsersPage reset password', () => {
     await fill('Baru12345');
 
     await waitFor(() => expect(useAuthStore.getState().token).toBeNull());
+  });
+});
+
+describe('UsersPage edit akun', () => {
+  beforeEach(() => {
+    vi.mocked(api.page).mockResolvedValue({ items: [ADMIN, WAITER], nextCursor: null });
+    vi.mocked(api.patch).mockReset();
+    useAuthStore.getState().setAuth('jwt-token', ADMIN);
+  });
+
+  async function save(name: string, email: string) {
+    for (const [label, value] of [['Nama', name], ['Email', email]] as const) {
+      await userEvent.clear(screen.getByLabelText(label));
+      await userEvent.type(screen.getByLabelText(label), value);
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+  }
+
+  it('mengirim nama dan email baru lalu menutup dialog', async () => {
+    vi.mocked(api.patch).mockResolvedValue({ ...WAITER, name: 'Ayu Lestari', email: 'ayu@honeycake.com' });
+    await openEdit('Ayu');
+    expect(screen.getByLabelText('Nama')).toHaveValue('Ayu');
+    expect(screen.getByLabelText('Email')).toHaveValue('waiter@honeycake.com');
+    await save('Ayu Lestari', 'ayu@honeycake.com');
+
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/users/u2', { name: 'Ayu Lestari', email: 'ayu@honeycake.com' }));
+    await waitFor(() => expect(screen.queryByLabelText('Nama')).not.toBeInTheDocument());
+    expect(useAuthStore.getState().user).toEqual(ADMIN);
+  });
+
+  it('menolak email yang tidak valid tanpa memanggil API', async () => {
+    await openEdit('Ayu');
+    await save('Ayu', 'bukan-email');
+
+    expect(await screen.findByText('Format email tidak valid')).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('dialog tetap terbuka bila email sudah dipakai', async () => {
+    vi.mocked(api.patch).mockRejectedValue(new Error('Email sudah terdaftar.'));
+    await openEdit('Ayu');
+    await save('Ayu', 'admin@honeycake.com');
+
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
+    expect(screen.getByLabelText('Email')).toHaveValue('admin@honeycake.com');
+  });
+
+  it('memperbarui data admin yang sedang masuk', async () => {
+    const updated = { ...ADMIN, name: 'Robert' };
+    vi.mocked(api.patch).mockResolvedValue(updated);
+    await openEdit('Admin');
+    await save('Robert', ADMIN.email);
+
+    await waitFor(() => expect(useAuthStore.getState().user).toEqual(updated));
+    expect(useAuthStore.getState().token).toBe('jwt-token');
   });
 });

@@ -4,6 +4,7 @@ namespace App\Repositories;
 
 use App\Exceptions\ApiException;
 use App\Support\Firestore\FirestoreException;
+use App\Support\Firestore\Transaction;
 use App\Support\Firestore\Write;
 
 class UserRepository extends FirestoreRepository
@@ -46,5 +47,33 @@ class UserRepository extends FirestoreRepository
         }
 
         return ['id' => $id] + $data;
+    }
+
+    /**
+     * Mengubah user beserta emailnya; penanda email unik ikut dipindahkan dalam satu transaksi.
+     * Gagal dengan 409 EMAIL_TAKEN bila email dipakai akun lain.
+     *
+     * @return array perubahan yang tersimpan (email sudah dinormalkan)
+     */
+    public function updateWithEmail(string $id, array $changes): array
+    {
+        $changes['email'] = mb_strtolower(trim($changes['email']));
+        $newKey = self::emailKey($changes['email']);
+
+        $this->db->transaction(function (Transaction $tx) use ($id, $changes, $newKey) {
+            $oldKey = self::emailKey($this->findOrFail($id, $tx, 'Akun tidak ditemukan.')['email']);
+
+            if ($newKey !== $oldKey) {
+                if ($tx->get(self::EMAIL_INDEX, $newKey)) {
+                    throw new ApiException(409, 'EMAIL_TAKEN', 'Email sudah terdaftar.');
+                }
+                $tx->create(self::EMAIL_INDEX, ['userId' => $id], $newKey);
+                $tx->delete(self::EMAIL_INDEX, $oldKey);
+            }
+
+            $tx->update(self::COLLECTION, $id, $changes);
+        });
+
+        return $changes;
     }
 }

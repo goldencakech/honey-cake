@@ -11,6 +11,7 @@ class UserUpdateRequest extends ApiRequest
     {
         return [
             'name' => ['sometimes', 'string', 'min:2', 'max:80'],
+            'email' => ['sometimes', 'string', 'email', 'max:120'],
             'role' => ['sometimes', 'nullable', Rule::in(Status::ROLES)],
             'isActive' => ['sometimes', 'boolean'],
         ];

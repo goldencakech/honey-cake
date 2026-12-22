@@ -116,8 +116,8 @@ class UserController extends Controller
     #[OA\Patch(
         path: '/v1/users/{id}',
         operationId: 'updateUser',
-        summary: 'Ubah nama, role, atau status akun',
-        description: 'Role: admin.',
+        summary: 'Ubah nama, email, role, atau status akun',
+        description: 'Email baru dipakai untuk login berikutnya. Role: admin.',
         security: [['bearerAuth' => []]],
         tags: ['Users'],
         parameters: [
@@ -126,6 +126,7 @@ class UserController extends Controller
         requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(
             properties: [
                 new OA\Property(property: 'name', type: 'string', minLength: 2, maxLength: 80),
+                new OA\Property(property: 'email', type: 'string', format: 'email', maxLength: 120),
                 new OA\Property(property: 'role', type: 'string', enum: ['admin', 'waiter', 'cashier', 'kitchen'], nullable: true),
                 new OA\Property(property: 'isActive', type: 'boolean'),
             ],
@@ -135,7 +136,7 @@ class UserController extends Controller
             new ErrorResponse(401),
             new ErrorResponse(403),
             new ErrorResponse(404),
-            new ErrorResponse(409, 'Admin tidak dapat menonaktifkan atau menurunkan role akunnya sendiri'),
+            new ErrorResponse(409, 'Email sudah terdaftar, atau Admin menonaktifkan/menurunkan role akunnya sendiri'),
             new ErrorResponse(422),
         ],
     )]

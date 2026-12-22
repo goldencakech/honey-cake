@@ -90,7 +90,7 @@ class AuthService
     public function updateUser(string $userId, array $changes): array
     {
         $user = $this->users->findOrFail($userId, message: 'Akun tidak ditemukan.');
-        $changes = array_intersect_key($changes, array_flip(['name', 'role', 'isActive']));
+        $changes = array_intersect_key($changes, array_flip(['name', 'email', 'role', 'isActive']));
 
         if (($changes['isActive'] ?? null) === true && empty($changes['role'] ?? $user['role'])) {
             throw ApiException::validation('Tetapkan role sebelum mengaktifkan akun.', ['role' => ['Role wajib diisi.']]);
@@ -104,7 +104,11 @@ class AuthService
         }
 
         $changes['updatedAt'] = now();
-        $this->users->update($userId, $changes);
+        if (isset($changes['email'])) {
+            $changes = $this->users->updateWithEmail($userId, $changes);
+        } else {
+            $this->users->update($userId, $changes);
+        }
         $this->forgetCachedUser($userId);
 
         return array_merge($user, $changes);

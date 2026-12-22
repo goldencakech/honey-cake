@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { KeyRound, Plus, UserCheck } from 'lucide-react';
+import { KeyRound, Pencil, Plus, UserCheck } from 'lucide-react';
 import { ROLE_LABEL, errorMessage, formatDate, type Role, type User } from '@honeycake/shared';
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, PageLoader, Select, Switch, cn, toast } from '@honeycake/shared/ui';
 import { PageHeader } from '../components/PageHeader';
@@ -17,6 +17,7 @@ export function UsersPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'inactive' | 'all'>('all');
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<User | null>(null);
   const [resetting, setResetting] = useState<User | null>(null);
   const [roleDraft, setRoleDraft] = useState<Record<string, Role>>({});
 
@@ -40,7 +41,7 @@ export function UsersPage() {
     <>
       <PageHeader
         title="Akun Staff"
-        description="Buat akun staff, atur role, dan reset password."
+        description="Buat dan edit akun staff, atur role, dan reset password."
         actions={
           <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
             Tambah akun
@@ -145,15 +146,28 @@ export function UsersPage() {
                     </Button>
                   )}
                 </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<KeyRound className="size-4" />}
-                  aria-label={`Reset password ${u.name}`}
-                  onClick={() => setResetting(u)}
-                >
-                  Reset password
-                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="flex-auto whitespace-nowrap"
+                    icon={<Pencil className="size-4" />}
+                    aria-label={`Edit akun ${u.name}`}
+                    onClick={() => setEditing(u)}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="flex-auto whitespace-nowrap"
+                    icon={<KeyRound className="size-4" />}
+                    aria-label={`Reset password ${u.name}`}
+                    onClick={() => setResetting(u)}
+                  >
+                    Reset password
+                  </Button>
+                </div>
               </Card>
             );
           })}
@@ -161,6 +175,7 @@ export function UsersPage() {
       )}
 
       <CreateUserDialog open={creating} onClose={() => setCreating(false)} />
+      {editing && <EditUserDialog user={editing} self={editing.id === me?.id} onClose={() => setEditing(null)} />}
       {resetting && <ResetPasswordDialog user={resetting} self={resetting.id === me?.id} onClose={() => setResetting(null)} />}
     </>
   );
@@ -172,9 +187,12 @@ const passwordSchema = z
   .regex(/[A-Za-z]/, 'Harus mengandung huruf')
   .regex(/\d/, 'Harus mengandung angka');
 
-const createSchema = z.object({
-  name: z.string().trim().min(2, 'Nama minimal 2 karakter'),
-  email: z.string().trim().email('Format email tidak valid'),
+const profileSchema = z.object({
+  name: z.string().trim().min(2, 'Nama minimal 2 karakter').max(80, 'Nama maksimal 80 karakter'),
+  email: z.string().trim().email('Format email tidak valid').max(120, 'Email maksimal 120 karakter'),
+});
+
+const createSchema = profileSchema.extend({
   password: passwordSchema,
   role: z.enum(['admin', 'waiter', 'cashier', 'kitchen']),
 });
@@ -238,6 +256,59 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
             ))}
           </Select>
         </Field>
+      </form>
+    </Modal>
+  );
+}
+
+type ProfileForm = z.infer<typeof profileSchema>;
+
+function EditUserDialog({ user, self, onClose }: { user: User; self: boolean; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<ProfileForm>({ resolver: zodResolver(profileSchema), defaultValues: { name: user.name, email: user.email } });
+
+  const save = useMutation({
+    mutationFn: (values: ProfileForm) => api.patch<User>(`/users/${user.id}`, values),
+    onSuccess: (u) => {
+      toast.success(`${u.name} diperbarui`);
+      if (self) useAuthStore.getState().setUser(u);
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+      onClose();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const submit = handleSubmit((v) => save.mutate(v));
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="sm"
+      title={`Edit akun ${user.name}`}
+      description="Kalau email diganti, login berikutnya memakai email baru. Password tetap sama."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Batal
+          </Button>
+          <Button loading={save.isPending} onClick={submit}>
+            Simpan
+          </Button>
+        </>
+      }
+    >
+      <form className="space-y-4" onSubmit={submit} noValidate>
+        <Field label="Nama" htmlFor="edit-name" error={errors.name?.message}>
+          <Input id="edit-name" invalid={!!errors.name} {...register('name')} />
+        </Field>
+        <Field label="Email" htmlFor="edit-email" error={errors.email?.message}>
+          <Input id="edit-email" type="email" invalid={!!errors.email} {...register('email')} />
+        </Field>
+        <button type="submit" hidden />
       </form>
     </Modal>
   );
