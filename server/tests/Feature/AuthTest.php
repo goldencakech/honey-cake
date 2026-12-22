@@ -68,6 +68,35 @@ class AuthTest extends FeatureTestCase
         $login('Baru12345')->assertOk()->assertJsonPath('data.user.role', 'waiter');
     }
 
+    public function test_admin_updates_name_and_email(): void
+    {
+        $admin = $this->staff('admin')['token'];
+        $waiter = $this->staff('waiter', 'ayu@honeycake.com');
+        $this->staff('kitchen', 'dapur@honeycake.com');
+        $url = "/api/v1/users/{$waiter['user']['id']}";
+        $login = fn (string $email) => $this->flushHeaders()->postJson('/api/v1/auth/login', ['email' => $email, 'password' => self::PASSWORD]);
+
+        $this->assertError($this->as($waiter['token'])->patchJson($url, ['email' => 'baru@honeycake.com']), 403, 'FORBIDDEN');
+        $this->assertError($this->as($admin)->patchJson($url, ['email' => 'bukan-email']), 422, 'VALIDATION_ERROR');
+        $this->assertError($this->as($admin)->patchJson($url, ['name' => 'Gagal', 'email' => 'DAPUR@honeycake.com']), 409, 'EMAIL_TAKEN');
+        $login('ayu@honeycake.com')->assertOk()->assertJsonPath('data.user.name', $waiter['user']['name']);
+
+        $this->as($admin)->patchJson($url, ['name' => 'Ayu Lestari', 'email' => 'Ayu.Baru@honeycake.com'])
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Ayu Lestari')
+            ->assertJsonPath('data.email', 'ayu.baru@honeycake.com')
+            ->assertJsonPath('data.role', 'waiter');
+
+        // Token lama tetap berlaku, login hanya bisa dengan email baru.
+        $this->as($waiter['token'])->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.email', 'ayu.baru@honeycake.com');
+        $this->assertError($login('ayu@honeycake.com'), 401, 'UNAUTHORIZED');
+        $login('ayu.baru@honeycake.com')->assertOk();
+
+        // Email yang sama boleh dikirim ulang; email lama bisa dipakai akun lain.
+        $this->as($admin)->patchJson($url, ['email' => 'ayu.baru@honeycake.com'])->assertOk();
+        $this->as($admin)->postJson('/api/v1/users', $this->accountPayload())->assertCreated();
+    }
+
     /** TC-AUTH-03 */
     public function test_login_active_account_returns_jwt_with_role_and_exp(): void
     {

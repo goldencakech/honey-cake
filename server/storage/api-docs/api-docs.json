@@ -5318,8 +5318,8 @@
                 "tags": [
                     "Users"
                 ],
-                "summary": "Ubah nama, role, atau status akun",
-                "description": "Role: admin.",
+                "summary": "Ubah nama, email, role, atau status akun",
+                "description": "Email baru dipakai untuk login berikutnya. Role: admin.",
                 "operationId": "updateUser",
                 "parameters": [
                     {
@@ -5342,6 +5342,11 @@
                                         "type": "string",
                                         "maxLength": 80,
                                         "minLength": 2
+                                    },
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email",
+                                        "maxLength": 120
                                     },
                                     "role": {
                                         "type": "string",
@@ -5413,7 +5418,7 @@
                         }
                     },
                     "409": {
-                        "description": "Admin tidak dapat menonaktifkan atau menurunkan role akunnya sendiri",
+                        "description": "Email sudah terdaftar, atau Admin menonaktifkan/menurunkan role akunnya sendiri",
                         "content": {
                             "application/json": {
                                 "schema": {
