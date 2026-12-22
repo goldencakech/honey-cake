@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { formatRupiah, type SelectedVariant } from '@honeycake/shared';
-import { Button, EmptyState, Field, IconButton, MenuThumb, PageLoader, Textarea, cn, toast } from '@honeycake/shared/ui';
+import { ApiError, formatRupiah, type SelectedVariant } from '@honeycake/shared';
+import { Button, EmptyState, Field, IconButton, LoadError, MenuThumb, PageLoader, Textarea, cn, toast } from '@honeycake/shared/ui';
 import { QuantityStepper } from '../components/QuantityStepper';
 import { StickyFooter } from '../components/StickyFooter';
 import { useMenu } from '../lib/hooks';
@@ -12,7 +12,7 @@ import { useSessionStore } from '../stores/session';
 export function MenuDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { data: menu, isLoading, isError } = useMenu(id);
+  const { data: menu, isLoading, isFetching, error, refetch } = useMenu(id);
   const session = useSessionStore((s) => s.session);
   const add = useCartStore((s) => s.add);
 
@@ -31,7 +31,10 @@ export function MenuDetailPage() {
   }, [menu, choices]);
 
   if (isLoading) return <PageLoader />;
-  if (isError || !menu) {
+  if (!menu && !(error instanceof ApiError && error.status === 404)) {
+    return <LoadError title="Gagal memuat menu" error={error} retrying={isFetching} onRetry={() => refetch()} />;
+  }
+  if (!menu) {
     return <EmptyState title="Menu tidak ditemukan" action={<Button onClick={() => navigate('/menu')}>Kembali ke menu</Button>} />;
   }
 

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Search, SearchX } from 'lucide-react';
 import type { Menu } from '@honeycake/shared';
-import { EmptyState, Input, Skeleton, Switch, cn } from '@honeycake/shared/ui';
+import { EmptyState, Input, LoadError, Skeleton, Switch, cn } from '@honeycake/shared/ui';
 import { MenuCard } from '../components/MenuCard';
 import { useCategories, useDebounced, useMenus } from '../lib/hooks';
 import { useSessionStore } from '../stores/session';
@@ -24,11 +24,20 @@ export function MenuPage() {
   // Tab "Semua" tanpa pencarian: kelompokkan per kategori sesuai urutan.
   const groups = useMemo(() => {
     const items = menus.data?.items ?? [];
-    if (q || categoryId) return [{ id: 'all', name: '', items }];
+    // Kategori gagal dimuat: menu tetap ditampilkan, hanya tanpa pengelompokan.
+    if (q || categoryId || categories.isError) return [{ id: 'all', name: '', items }];
     return (categories.data ?? [])
       .map((c) => ({ id: c.id, name: c.name, items: items.filter((m) => m.categoryId === c.id) }))
       .filter((g) => g.items.length > 0);
-  }, [menus.data, categories.data, q, categoryId]);
+  }, [menus.data, categories.data, categories.isError, q, categoryId]);
+
+  // Gagal memuat (API mati/offline) tidak sama dengan hasil pencarian kosong.
+  const failed = !menus.data && (menus.isError || menus.isPaused);
+  const retry = () => {
+    menus.refetch();
+    if (!categories.data) categories.refetch();
+  };
+  const loading = menus.isLoading || (!q && !categoryId && categories.isLoading);
 
   return (
     <div>
@@ -66,10 +75,14 @@ export function MenuPage() {
       </div>
 
       <div className="space-y-7 px-5 pt-2">
-        {menus.isLoading &&
+        {loading &&
           Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-30 w-full rounded-2xl" />)}
 
-        {!menus.isLoading && groups.every((g) => g.items.length === 0) && (
+        {failed && (
+          <LoadError title="Gagal memuat menu" error={menus.error} retrying={menus.isFetching} onRetry={retry} />
+        )}
+
+        {!loading && !failed && groups.every((g) => g.items.length === 0) && (
           <EmptyState
             icon={<SearchX className="size-6" />}
             title="Menu tidak ditemukan"

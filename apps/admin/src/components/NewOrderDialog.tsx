@@ -228,7 +228,7 @@ export function NewOrderDialog({
             <ul className="mt-2 max-h-64 divide-y divide-beige overflow-y-auto rounded-xl border border-beige">
               {menus.isLoading && <li className="p-3 text-sm text-ink-faint">Memuat menu…</li>}
               {menus.isError && <li role="alert" className="p-3 text-sm text-terracotta">{errorMessage(menus.error)}</li>}
-              {!menus.isLoading && filtered.length === 0 && <li className="p-3 text-sm text-ink-faint">Menu tidak ditemukan.</li>}
+              {menus.data && filtered.length === 0 && <li className="p-3 text-sm text-ink-faint">Menu tidak ditemukan.</li>}
               {filtered.map((m) => (
                 <li key={m.id}>
                   <button type="button" onClick={() => add(m)}

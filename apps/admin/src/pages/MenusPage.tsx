@@ -12,6 +12,7 @@ import {
   Field,
   IconButton,
   Input,
+  LoadError,
   MenuThumb,
   Modal,
   PageLoader,
@@ -121,6 +122,10 @@ export function MenusPage() {
 
       {menus.isLoading ? (
         <PageLoader />
+      ) : !menus.data && (menus.isError || menus.isPaused) ? (
+        <Card>
+          <LoadError title="Gagal memuat menu" error={menus.error} retrying={menus.isFetching} onRetry={() => menus.refetch()} />
+        </Card>
       ) : items.length === 0 ? (
         <Card>
           <EmptyState title="Menu tidak ditemukan" description="Ubah kata kunci atau filter, atau tambahkan menu baru." />
